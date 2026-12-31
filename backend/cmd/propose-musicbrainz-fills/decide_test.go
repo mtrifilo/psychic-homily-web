@@ -200,6 +200,7 @@ var (
 	us         = mbdump.Area{Name: "United States", Type: "Country"}
 	oregon     = mbdump.Area{Name: "Oregon", Type: "Subdivision"}
 	portlandOR = []mbdump.Area{{Name: "Portland", Type: "City"}, {Name: "Multnomah County", Type: "County"}, oregon, us}
+	portlandME = []mbdump.Area{{Name: "Portland", Type: "City"}, {Name: "Maine", Type: "Subdivision"}, us}
 	seattle    = []mbdump.Area{{Name: "Seattle", Type: "City"}, {Name: "Washington", Type: "Subdivision"}, us}
 	china      = mbdump.Area{Name: "China", Type: "Country"}
 	germany    = mbdump.Area{Name: "Germany", Type: "Country"}
@@ -365,6 +366,17 @@ func TestDecide(t *testing.T) {
 		assert.Empty(t, e.Contradictions)
 		assert.Equal(t, []string{"youtube"}, e.NotCompared)
 	})
+	t.Run("two YouTube channel ids are two channels", func(t *testing.T) {
+		theirs := &mbdump.Artist{MBID: "a", Name: "Luna", URLs: []mbdump.ArtistURL{{URL: "https://www.youtube.com/channel/" + channel, Relation: "youtube"}}}
+		other := "https://www.youtube.com/channel/UC" + strings.Repeat("b", 22)
+		e := decide(artistOf(1, "a", map[string]string{"youtube": other}), theirs)
+		require.Len(t, e.Contradictions, 1)
+		assert.Equal(t, "youtube", e.Contradictions[0].Kind)
+		assert.False(t, e.HasProposal())
+		theirs.URLs = append(theirs.URLs, mbdump.ArtistURL{URL: other, Relation: "youtube"})
+		got := linkOf(t, decide(artistOf(1, "a", nil), theirs), "youtube")
+		assert.Equal(t, fills.Several, got.Status)
+	})
 	t.Run("a Bandcamp page can have the name of a page of another platform", func(t *testing.T) {
 		e := decide(artistOf(1, "a", map[string]string{"bandcamp": "https://notes.bandcamp.com"}), &mbdump.Artist{MBID: "a", Name: "Luna",
 			URLs: []mbdump.ArtistURL{{URL: "https://notes.bandcamp.com/", Relation: "bandcamp"}}})
@@ -413,6 +425,12 @@ func TestDecide(t *testing.T) {
 			{mbtool.Place{City: "Hong Kong", Country: "China"}, [][]mbdump.Area{{{Name: "Hong Kong", Type: "Subdivision"}, china}}, countryFits},
 			{mbtool.Place{Country: "Hong Kong"}, [][]mbdump.Area{{china}}, countryDiffers},
 			{mbtool.Place{Country: "Serbia and Montenegro"}, [][]mbdump.Area{{{Name: "Serbia", Type: "Country"}}}, countryNotRead},
+			{mbtool.Place{Country: "Serbia and Montenegro"}, [][]mbdump.Area{leipzig}, countryDiffers},
+			{mbtool.Place{Country: "CS"}, canada, countryDiffers},
+			{mbtool.Place{Country: "Serbia and Montenegro"}, [][]mbdump.Area{{{Name: "Serbia and Montenegro", Type: "Country"}}}, countryNotRead},
+			{mbtool.Place{Country: "AN"}, [][]mbdump.Area{{{Name: "Curaçao", Type: "Country"}}}, countryNotRead},
+			{mbtool.Place{Country: "Netherlands Antilles"}, dutch, countryNotRead},
+			{mbtool.Place{Country: "Netherlands Antilles"}, [][]mbdump.Area{portlandOR}, countryDiffers},
 			{mbtool.Place{Country: "Serbia"}, [][]mbdump.Area{{{Name: "Serbia and Montenegro", Type: "Country"}}}, countryNotRead},
 			{mbtool.Place{Country: "Turkey"}, [][]mbdump.Area{{{Name: "Türkiye", Type: "Country"}}}, countryFits},
 			{mbtool.Place{Country: "Germany"}, nil, countryFits},
@@ -466,6 +484,11 @@ func TestDecide(t *testing.T) {
 			{"Person", true, [][]mbdump.Area{portlandOR}, true},
 			{"Person", true, [][]mbdump.Area{portlandOR, seattle}, true},
 			{"Person", true, [][]mbdump.Area{{oregon, us}, portlandOR}, false},
+			{"Person", true, [][]mbdump.Area{portlandOR, append([]mbdump.Area{{Name: "Kenton", Type: "District"}}, portlandOR...)}, false},
+			{"Person", true, [][]mbdump.Area{portlandOR, append([]mbdump.Area{{Name: "Deering", Type: "District"}}, portlandME...)}, true},
+			{"Person", true, [][]mbdump.Area{portlandOR, portlandME}, true},
+			{"Person", true, [][]mbdump.Area{leipzig, append([]mbdump.Area{{Name: "Connewitz", Type: "District"}}, leipzig...)}, false},
+			// One area for both.
 			{"Person", false, [][]mbdump.Area{portlandOR}, false},
 			{"Group", true, [][]mbdump.Area{portlandOR, {us}}, false},
 			{"", true, [][]mbdump.Area{portlandOR, {us}}, false},

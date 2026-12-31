@@ -29,15 +29,19 @@ var countryCodes = map[string]string{
 	"Federated States of Micronesia": "FM",
 }
 
-// pastCountries are the codes our list has for countries that are no more.
-var pastCountries = map[string]bool{"CS": true, "AN": true}
+// pastCountries are the codes our list has for countries that are no more, with
+// those of the countries that a place in one can be in today.
+var pastCountries = map[string][]string{
+	"CS": {"RS", "ME", "XK"},
+	"AN": {"CW", "SX", "BQ", "AW", "NL"},
+}
 
 func countryCode(name string) (string, bool) {
 	if iso, ok := countryCodes[name]; ok {
 		return iso, true
 	}
 	iso, ok := geo.CountryToISO(name)
-	return iso, ok && !pastCountries[iso]
+	return iso, ok && pastCountries[iso] == nil
 }
 
 // regionCountries are countries by our list that MusicBrainz has as a
@@ -148,12 +152,19 @@ func placeOf(places [][]mbdump.Area) fills.Place {
 }
 
 // placeOfArtist marks a place that MusicBrainz has only as the birthplace of a
-// person, who may never have played there.
+// person, who may never have played there. An area that is that place, or lies in
+// that city, such as a district, says that the person is there too.
 func placeOfArtist(their *mbdump.Artist) fills.Place {
 	out := placeOf(their.Places)
-	if out.Status == fills.Proposed && their.BeganApart && their.Type == personType {
-		area := placeOf(their.Places[1:])
-		out.Birthplace = area.City != out.City || area.State != out.State || area.Country != out.Country
+	if out.Status != fills.Proposed || !their.BeganApart || their.Type != personType {
+		return out
+	}
+	area := placeOf(their.Places[1:])
+	out.Birthplace = area.City != out.City || area.State != out.State || area.Country != out.Country
+	if len(their.Places) > 1 && liesIn(their.Places[1], mbdump.Area{Name: out.City, Type: cityArea}) &&
+		// Two cities of one name lie in one another by name alone.
+		(out.State == "" || slices.Contains(statesOf(their.Places[1]), out.State)) {
+		out.Birthplace = false
 	}
 	return out
 }
@@ -221,9 +232,6 @@ var provinceOrCountry = map[string]bool{"NL": true, "PE": true, "SK": true, "YT"
 // one of theirs does.
 func compareCountry(home mbtool.Place, places [][]mbdump.Area) countryVerdict {
 	ours := mbtool.CountryOf(home)
-	if pastCountries[ours] {
-		ours = ""
-	}
 	verdict := countryFits
 	for _, area := range places {
 		// Hong Kong is in China too.
@@ -237,7 +245,7 @@ func compareCountry(home mbtool.Place, places [][]mbdump.Area) countryVerdict {
 			continue
 		}
 		iso, ok := countryCode(country.Name)
-		if !ok || ours == "" {
+		if !ok || ours == "" || slices.Contains(pastCountries[ours], iso) {
 			verdict = countryNotRead
 			continue
 		}
