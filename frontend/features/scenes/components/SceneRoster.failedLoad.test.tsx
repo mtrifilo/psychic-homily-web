@@ -51,6 +51,7 @@ function holdNextRead() {
   return read
 }
 
+const showUpcoming = () => screen.getByRole('button', { name: 'Show upcoming →' })
 const showAll = () => screen.getByRole('button', { name: 'Show all 43 →' })
 
 describe('SceneRoster when "Show all" fails', () => {
@@ -147,6 +148,87 @@ describe('SceneRoster when "Show all" fails', () => {
     expect(queryClient.getQueryState(queryKey)?.status).toBe('error')
 
     expect(screen.getAllByRole('listitem')).toHaveLength(43)
+    expect(screen.queryByText(FAILED)).not.toBeInTheDocument()
+  })
+})
+
+describe('SceneRoster when "Show upcoming" fails', () => {
+  const dated = () => {
+    const page = roster(6, 6)
+    page.artists[0].upcoming_show_count = 2
+    return page
+  }
+
+  beforeEach(() => {
+    mockApiRequest.mockReset()
+    mockApiRequest.mockResolvedValueOnce(roster(6, 6))
+  })
+
+  it('brings the control back with the message, and a second press loads the dates', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<SceneRoster scene={SCENE} />)
+    await screen.findByRole('button', { name: 'Show upcoming →' })
+
+    const first = holdNextRead()
+    await user.click(showUpcoming())
+    const control = showUpcoming()
+    const status = screen.getByRole('status')
+    expect(screen.getAllByRole('listitem')).toHaveLength(6)
+    expect(status).toBeEmptyDOMElement()
+    expect(control).toHaveFocus()
+    expect(control).toHaveAttribute('aria-disabled', 'true')
+    await user.click(control)
+    expect(mockApiRequest).toHaveBeenCalledTimes(2)
+
+    first.reject(new Error('down'))
+    await waitFor(() => expect(status).toHaveTextContent(FAILED))
+    expect(screen.getAllByRole('listitem')).toHaveLength(6)
+    expect(screen.queryByText(/^Showing/)).not.toBeInTheDocument()
+    expect(showUpcoming()).toBe(control)
+    expect(control).not.toHaveAttribute('aria-disabled')
+    expect(control).toHaveClass(BRACKET_TAP_TARGET_CLASS)
+    expect(control).toHaveFocus()
+
+    const retry = holdNextRead()
+    await user.click(control)
+    await waitFor(() => expect(status).toBeEmptyDOMElement())
+    expect(control).toHaveFocus()
+    expect(mockApiRequest).toHaveBeenCalledTimes(3)
+    expect(mockApiRequest.mock.lastCall?.[0]).toContain('limit=10&include_upcoming=true')
+
+    retry.resolve(dated())
+    await screen.findByText('2 upcoming')
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'Band 1' })[0]).toHaveFocus()
+  })
+
+  it('takes focus to the first band when the first press succeeds', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<SceneRoster scene={SCENE} />)
+    mockApiRequest.mockResolvedValueOnce(dated())
+    await user.click(await screen.findByRole('button', { name: 'Show upcoming →' }))
+
+    await screen.findByText('2 upcoming')
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'Band 1' })[0]).toHaveFocus()
+  })
+
+  it('keeps the dates when their background refresh fails', async () => {
+    const user = userEvent.setup()
+    const queryClient = createTestQueryClient()
+    renderWithProviders(<SceneRoster scene={SCENE} />, { queryClient })
+    mockApiRequest.mockResolvedValueOnce(dated())
+    await user.click(await screen.findByRole('button', { name: 'Show upcoming →' }))
+    await screen.findByText('2 upcoming')
+
+    mockApiRequest.mockRejectedValueOnce(new Error('down'))
+    const queryKey = queryKeys.scenes.artists('phoenix-az', undefined, 10, true)
+    await queryClient.refetchQueries({ queryKey })
+    expect(queryClient.getQueryState(queryKey)?.status).toBe('error')
+
+    expect(screen.getByText('2 upcoming')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
     expect(screen.queryByText(FAILED)).not.toBeInTheDocument()
   })
 })

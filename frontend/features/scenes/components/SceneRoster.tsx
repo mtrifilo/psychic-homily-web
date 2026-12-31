@@ -174,8 +174,8 @@ export function SceneRoster({
     limit,
     includeUpcoming: expanded,
   })
-  // The first page is read separately, and is what the player and the failed
-  // widening both fall back on.
+  // The first page is read separately, and is what the player and a failed
+  // dated read both fall back on.
   //
   // `representative_embed` is derived from the rows the response carries. A
   // wider page usually nominates the same band, because it extends the same
@@ -191,15 +191,35 @@ export function SceneRoster({
     limit: ROSTER_PAGE_SIZE,
   })
 
-  // A wider fetch that FAILS falls back to the page already on screen rather
+  // A dated read that FAILS falls back to the page already on screen rather
   // than emptying the section. `placeholderData` cannot cover this: it applies
-  // only while a query is pending, so an errored widening leaves `data`
+  // only while a query is pending, so an errored read leaves `data`
   // undefined, and the guard below would unmount a section the reader is
   // reading, along with an embed that may be playing.
   const page = data ?? firstPage
   const artists = page?.artists ?? []
 
-  const { listRef, controlsRef, markRequest } = useFocusNewRows<HTMLUListElement>(artists.length)
+  const total = page?.total ?? artists.length
+  const withheld = Math.max(total - artists.length, 0)
+  // What one more fetch could actually put on the page — capped, because the
+  // endpoint is. The control is LABELLED from this rather than from `total`:
+  // a 340-band roster offering "Show all 340" and then delivering 100 breaks
+  // its promise on the click, which is worse than naming the ceiling up front.
+  const expandTo = Math.min(total, ROSTER_MAX)
+  const canExpand = withheld > 0 && artists.length < expandTo
+  // Loading errors only: a failed background refresh keeps its rows, and the
+  // reader asked for nothing.
+  const isOpening = expanded && isPlaceholderData
+  const openingFailed = expanded && isLoadingError
+  const showsControlBelow = isOpening || openingFailed
+
+  // Where focus goes once the control has done its work. A widening takes it to
+  // the first band it added. With every band already listed, none counts until
+  // the dates are in, so focus goes to the first band.
+  const hasDates = expanded && !showsControlBelow
+  const { listRef, controlsRef, markRequest } = useFocusNewRows<HTMLUListElement>(
+    canExpand || hasDates ? artists.length : 0
+  )
   // Opening the roster moves the pressed control from the names line to under
   // the rows, which is a new element: a keyboard user's focus goes with it.
   // Only after a press: this effect also runs when a page left behind is shown
@@ -216,28 +236,15 @@ export function SceneRoster({
   // based-here bands has no section to draw.
   if (artists.length === 0) return null
 
-  const total = page?.total ?? artists.length
-  const withheld = Math.max(total - artists.length, 0)
-  // What one more fetch could actually put on the page — capped, because the
-  // endpoint is. The control is LABELLED from this rather than from `total`:
-  // a 340-band roster offering "Show all 340" and then delivering 100 breaks
-  // its promise on the click, which is worse than naming the ceiling up front.
-  const expandTo = Math.min(total, ROSTER_MAX)
-  const canExpand = withheld > 0 && artists.length < expandTo
-  // Loading errors only: a failed background refresh keeps its rows, and the
-  // reader asked for nothing.
-  const isWidening = expanded && canExpand && isPlaceholderData
-  const wideningFailed = expanded && canExpand && isLoadingError
-  const showsWideningControl = isWidening || wideningFailed
-
-  const widen = () => {
+  const openRoster = () => {
     markRequest()
     if (!expanded) pressedOnNamesLine.current = true
     setExpanded(true)
     // After a failure `limit` already holds this value unless the roster has
     // changed size since, and setting it again would fetch nothing.
-    if (wideningFailed && limit === expandTo) void refetch()
-    else setLimit(expandTo)
+    const nextLimit = Math.max(expandTo, ROSTER_PAGE_SIZE)
+    if (openingFailed && limit === nextLimit) void refetch()
+    else setLimit(nextLimit)
   }
 
   const embed = firstPage?.representative_embed
@@ -248,16 +255,14 @@ export function SceneRoster({
   // fetch, so it names the only thing that changes. Both set the same state, so
   // there is one expanded shape and one way into it.
   //
-  // A widening that FAILS leaves the reader in the shape they asked for over
-  // the page already on screen, with the shortfall and this same control below,
+  // A read that FAILS leaves the reader in the shape they asked for over the
+  // page already on screen, with any shortfall and this same control below,
   // rather than snapping back to a preview they have already left.
   const controlLabel = canExpand
     ? expandTo === total
       ? `Show all ${total} →`
       : `Show ${expandTo} of ${total} →`
-    : expanded
-      ? null
-      : 'Show upcoming →'
+    : 'Show upcoming →'
 
   return (
     <section id={anchorId} className="scroll-mt-20 border-t border-border pt-4">
@@ -278,42 +283,35 @@ export function SceneRoster({
               control, and the line below names the shown count and the total
               instead. Decorative either way, so it is hidden from assistive
               tech, which reads the control's own label. */}
-          {controlLabel && (
-            <>
-              {canExpand ? (
-                <span aria-hidden="true" className="text-muted-foreground">
-                  {' … '}
-                </span>
-              ) : (
-                ' '
-              )}
-              <BracketLink
-                label={controlLabel}
-                onClick={canExpand ? widen : () => setExpanded(true)}
-              />
-            </>
+          {canExpand ? (
+            <span aria-hidden="true" className="text-muted-foreground">
+              {' … '}
+            </span>
+          ) : (
+            ' '
           )}
+          <BracketLink label={controlLabel} onClick={openRoster} />
         </p>
       )}
 
       {/* Either the ceiling is the thing withholding bands, and the line states
           that without a control that could not deliver, or the rest is on its
           way or has failed, and the control is right below. */}
-      {withheld > 0 && (!canExpand || showsWideningControl) && (
+      {withheld > 0 && (!canExpand || showsControlBelow) && (
         <p className="mt-2 font-data text-xs text-muted-foreground">
           Showing {artists.length} of {total} bands based in {scene.city}
         </p>
       )}
 
-      {showsWideningControl && controlLabel && (
+      {showsControlBelow && (
         <div ref={controlsRef} className="flex flex-col items-start sm:mt-2">
           <LoadMoreBracket
             label={controlLabel}
-            onPress={widen}
-            isLoading={isWidening}
+            onPress={openRoster}
+            isLoading={isOpening}
             className={BRACKET_TAP_TARGET_CLASS}
           />
-          <LoadFailedStatus failed={wideningFailed} className="mt-1 empty:mt-0" />
+          <LoadFailedStatus failed={openingFailed} className="mt-1 empty:mt-0" />
         </div>
       )}
 
