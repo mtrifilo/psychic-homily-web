@@ -6,12 +6,14 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-credits/credits"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
-	"psychic-homily-backend/internal/services/pipeline"
 )
 
 // compilationType is what MusicBrainz calls a compilation.
@@ -187,8 +189,16 @@ func isNamed(a *ourArtist, c mbdump.CreditedArtist) bool {
 // looksLike is wider than isNamed: it also passes over accents, spaces and all
 // punctuation, since two entries of ours for one act often differ in those.
 func looksLike(a, b string) bool {
-	return mbtool.NameKey(a) == mbtool.NameKey(b) ||
-		pipeline.NormalizeArtistName(a) != "" && pipeline.NormalizeArtistName(a) == pipeline.NormalizeArtistName(b)
+	lettersAndDigits := func(name string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return r
+			}
+			return -1
+		}, norm.NFKD.String(mbtool.NameKey(name)))
+	}
+	bare := lettersAndDigits(a)
+	return mbtool.NameKey(a) == mbtool.NameKey(b) || bare != "" && bare == lettersAndDigits(b)
 }
 
 // artistsWithoutID are ours with the name of a credited artist and no id.
@@ -254,28 +264,29 @@ func (d *decider) holdArtist(a *ourArtist, c mbdump.CreditedArtist, album *ourAl
 }
 
 // isJointEntry reports whether an artist of ours is all the artists of a credit
-// under one name: it has each of their names, in any order, and between them only
-// words that join.
+// under one name: it has each of their names, as credited or as their own, in any
+// order, and between them only words that join.
 func isJointEntry(a *ourArtist, their *mbdump.AlbumCredit) bool {
-	if len(their.Credits) < 2 {
-		return false
+	var credited, own []string
+	for _, c := range their.Credits {
+		credited, own = append(credited, mbtool.NameKey(c.CreditedAs)), append(own, mbtool.NameKey(c.Name))
 	}
-	// A name can hold another, so the longest is taken out first.
-	names := slices.Clone(their.Credits)
-	slices.SortStableFunc(names, func(a, b mbdump.CreditedArtist) int { return len(b.Name) - len(a.Name) })
+	return len(their.Credits) > 1 && (joins(mbtool.NameKey(a.Name), credited) || joins(mbtool.NameKey(a.Name), own))
+}
+
+// joins reports whether name is made of all of parts and words that join.
+func joins(name string, parts []string) bool {
+	// A part can hold another, so the longest is taken out first.
+	slices.SortStableFunc(parts, func(a, b string) int { return len(b) - len(a) })
 	const taken = "\x00"
-	rest := mbtool.NameKey(a.Name)
-	for _, c := range names {
-		without := strings.Replace(rest, mbtool.NameKey(c.CreditedAs), taken, 1)
-		if without == rest {
-			without = strings.Replace(rest, mbtool.NameKey(c.Name), taken, 1)
-		}
-		if without == rest {
+	for _, part := range parts {
+		without := strings.Replace(name, part, taken, 1)
+		if without == name || part == "" {
 			return false
 		}
-		rest = without
+		name = without
 	}
-	between := strings.Split(rest, taken)
+	between := strings.Split(name, taken)
 	if between[0] != "" || between[len(between)-1] != "" {
 		return false
 	}

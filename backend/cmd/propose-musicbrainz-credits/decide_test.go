@@ -152,6 +152,10 @@ func TestDecide_HoldsBack(t *testing.T) {
 		"one whose namesake there is spelled otherwise": {func(c *catalog, sun *ourArtist) {
 			c.album(10, []*ourArtist{sun, c.artist(3, "M.O.O.N.", "")}, "Sun", " & ", "Moon")
 		}, []string{"2 on 10: main [credited_under_the_same_name]"}},
+		"one whose namesake there lacks the accent": {func(c *catalog, sun *ourArtist) {
+			c.artist(4, "Björk", "björk")
+			c.album(10, []*ourArtist{sun, c.artist(3, "Bjork", "")}, "Sun", " & ", "Björk")
+		}, []string{"4 on 10: main [credited_under_the_same_name]"}},
 		"an artist without an id": {func(c *catalog, sun *ourArtist) {
 			c.artist(3, "Star", "")
 			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Star")
@@ -235,6 +239,21 @@ func TestDecide_AnAlbumWithANameOutsideLatinIsNotOneArtists(t *testing.T) {
 	assert.Empty(t, r.JointEntries)
 	assert.Equal(t, []string{"2 on 11: main"}, lines(r.Proposed))
 	assert.Equal(t, []string{"2 on 10:  [unclear_joining_word]"}, lines(r.Held))
+}
+
+func TestIsJointEntry_ByCreditedNamesOfAnotherLength(t *testing.T) {
+	album := newCatalog().album(10, nil, "Sun Moon", " & ", "Sun Ra Arkestra")
+	album.Credits[1].CreditedAs = "Sun"
+	for _, name := range []string{"Sun Moon & Sun", "Sun Moon and Sun Ra Arkestra"} {
+		assert.True(t, isJointEntry(&ourArtist{Artist: credits.Artist{Name: name}}, album), name)
+	}
+}
+
+func TestLooksLike(t *testing.T) {
+	assert.True(t, looksLike("P.O.S", "POS"))
+	assert.True(t, looksLike("Mini Skirt", "miniskirt"))
+	assert.False(t, looksLike("Trhä", "Trhä 東京"), "letters outside Latin count")
+	assert.False(t, looksLike("!!!", "???"))
 }
 
 func TestDecide_AnArtistWithoutAnIDNeedsTheSameName(t *testing.T) {

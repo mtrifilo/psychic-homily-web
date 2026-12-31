@@ -13,7 +13,9 @@ const SchemaSequence = schemaSequence
 
 // Tables returns the names of the tables a local copy of the export holds: the
 // ones this package's loaders read, then the ones kept for reports to come. It
-// is the only such list; whatever unpacks an archive takes it from here.
+// is the only such list; whatever unpacks an archive takes it from here. The
+// names and their order are part of a copy's version: any change to either makes
+// every copy out of date, and the next refresh downloads the export again.
 func Tables() []string {
 	var names []string
 	for _, t := range []table{
@@ -23,20 +25,18 @@ func Tables() []string {
 		// artistRedirectTable above.
 		releaseGroupTable, releaseGroupRedirectTable, releaseTable, releaseStatusTable, releaseLabelTable,
 		labelTable, labelTypeTable, artistCreditTable, artistCreditNameTable,
-		// LoadAlbumCredits: the credits of an album, with tables from above.
-		releaseGroupSecondaryTypeTable, releaseGroupSecondaryTypeJoinTable,
 	} {
 		names = append(names, t.name)
 	}
 	return append(names,
-		// No loader yet: web links, places and album facts.
+		// Web links, places and album facts, with or without a loader.
 		"area", "area_type", "l_area_area",
 		"artist_alias", "artist_type",
 		"label_gid_redirect", "l_artist_label",
 		"url", "l_artist_url", "l_release_group_url", "l_release_url",
 		"link_attribute", "link_attribute_type",
 		"release_country", "release_unknown_country",
-		"release_group_primary_type",
+		"release_group_primary_type", "release_group_secondary_type", "release_group_secondary_type_join",
 	)
 }
 
