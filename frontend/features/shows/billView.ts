@@ -142,13 +142,31 @@ export function showTitleText(show: NamedShow<{ name: string }>): string {
   )
 }
 
+type ShowVenues = { venues?: ReadonlyArray<{ name: string }> | null }
+
+/**
+ * `Emo Night at Sample Hall` as `Emo Night`, when Sample Hall is the venue. For
+ * a title used as a lead in generated text, which adds the venue itself.
+ */
+function withoutVenue(name: string, venueName: string | undefined): string {
+  const venue = venueName?.trim().toLowerCase().replace(/^the /, '')
+  if (!venue) return name
+  const lower = name.toLowerCase()
+  for (const suffix of [` at the ${venue}`, ` at ${venue}`, ` @ the ${venue}`, ` @ ${venue}`]) {
+    if (lower.endsWith(suffix)) {
+      return name.slice(0, -suffix.length).trim() || name
+    }
+  }
+  return name
+}
+
 /**
  * The names a generated sentence about the show states, for
  * `showEventDescription`: the artists in bill order, or with no artist on the
  * bill its lead and everyone under it.
  */
 export function sentenceBill(
-  show: NamedShow<ArtistResponse>
+  show: NamedShow<ArtistResponse> & ShowVenues
 ): Array<{ name: string; set_type?: string; is_headliner?: boolean | null }> {
   if (show.artists && show.artists.length > 0) {
     return [...show.artists].sort(byBillPosition)
@@ -156,23 +174,27 @@ export function sentenceBill(
   const { plainLead, support } = billView(show)
   if (!plainLead) return []
   return [
-    { name: plainLead.name, is_headliner: true },
+    {
+      name: withoutVenue(plainLead.name, show.venues?.[0]?.name),
+      is_headliner: true,
+    },
     ...support.flatMap(act => (act.plain ? [{ name: act.plain.name }] : [])),
   ]
 }
 
-type LeadNameShow = NamedShow<{ name: string; is_headliner?: boolean | null }>
+type LeadNameShow = NamedShow<{ name: string; is_headliner?: boolean | null }> &
+  ShowVenues
 
 /**
  * The one name a page title or a share card gives a show: its headliner, or
- * with no artist on the bill its title.
+ * with no artist on the bill its title. Callers print the venue after it.
  */
 export function showLeadName(show: LeadNameShow): string {
   const artists = show.artists ?? []
   return (
     artists.find(artist => artist.is_headliner)?.name ||
     artists[0]?.name ||
-    plainLeadOf(show)?.name ||
+    withoutVenue(plainLeadOf(show)?.name ?? '', show.venues?.[0]?.name) ||
     'Live Music'
   )
 }
@@ -181,9 +203,7 @@ export function showLeadName(show: LeadNameShow): string {
  * The show's title, or `{lead} at {venue}` for a show without one: the form
  * share cards and structured data use, where `showTitleText` lists every name.
  */
-export function showHeadline(
-  show: LeadNameShow & { venues?: ReadonlyArray<{ name: string }> | null }
-): string {
+export function showHeadline(show: LeadNameShow): string {
   return (
     show.title?.trim() ||
     `${showLeadName(show)} at ${show.venues?.[0]?.name || 'TBA'}`

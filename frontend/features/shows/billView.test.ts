@@ -144,6 +144,19 @@ describe('the names other surfaces print', () => {
     expect(showLeadName({ title: '', artists: [] })).toBe('Live Music')
   })
 
+  it.each([
+    ['Emo Night at The Rebel Lounge', 'The Rebel Lounge', 'Emo Night'],
+    ['Emo Night @ Rebel Lounge', 'The Rebel Lounge', 'Emo Night'],
+    ['Emo Night at the Valley Bar', 'Valley Bar', 'Emo Night'],
+    ['Valley Bar Anniversary', 'Valley Bar', 'Valley Bar Anniversary'],
+    ['Valley Bar', 'Valley Bar', 'Valley Bar'],
+  ])('leads generated text with %s at %s as %s', (title, venue, lead) => {
+    const show = { title, artists: [], venues: [{ name: venue }] }
+    expect(showLeadName(show)).toBe(lead)
+    expect(sentenceBill(show)[0].name).toBe(lead)
+    expect(showHeadline(show)).toBe(title)
+  })
+
   it('headlines an untitled show as lead at venue', () => {
     const venues = [{ name: 'Sample Hall' }]
     expect(showHeadline({ title: '', artists: [one], venues })).toBe(
