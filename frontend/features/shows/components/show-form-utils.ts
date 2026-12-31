@@ -259,21 +259,19 @@ export function nightCreateFields(value: FormValues): NightPayload {
 
 /**
  * {@link nightValues} for an edit, where an omitted key leaves the stored value.
- * The text acts are sent when the show had or has some, and when its last artist
- * was removed, since the API removes that one only beside them. Everything is
+ * The text acts are sent when they changed, and when the show's last artist was
+ * removed, since the API removes that one only beside them. Everything is
  * compared with what these values were read from, so a change somebody else
  * makes while the form is open is not undone by an edit that left the field
- * alone. A mark on a show that
- * now has an artist is taken off, so removing the artist later does not bring
- * the party night back.
+ * alone. A mark on a show that now has an artist is taken off, so removing the
+ * artist later does not bring the party night back.
  */
 export function nightUpdateFields(value: FormValues): NightPayload {
   const stored = value.stored_night
   const { hasArtist, textActs, nightKind, party } = nightValues(value)
   return {
     text_acts:
-      textActs.length > 0 ||
-      stored?.has_text_acts ||
+      JSON.stringify(textActs) !== JSON.stringify(stored?.text_acts ?? []) ||
       (!hasArtist && stored?.has_artists)
         ? textActs
         : undefined,
@@ -309,7 +307,8 @@ export interface FormValues {
    */
   stored_night?: {
     has_artists: boolean
-    has_text_acts: boolean
+    /** As {@link toTextActPayloads} would send them back unchanged. */
+    text_acts: SubmitTextAct[]
     night_kind: string
     is_party_night: boolean
   }
@@ -488,14 +487,15 @@ export function showToFormValues(show: ShowResponse): FormValues {
   const venueTz = resolveShowTimezone(timing.state, timing.timezone)
   const { date, time } = parseISOToDateAndTime(show.event_date, venueTz)
 
+  const artists = billToRows(show)
   return {
     title: show.title || '',
-    artists: billToRows(show),
+    artists,
     night_kind: show.night_kind || '',
     is_party_night: isPartyNight(show),
     stored_night: {
       has_artists: show.artists.length > 0,
-      has_text_acts: Boolean(show.text_acts?.length),
+      text_acts: toTextActPayloads(artists),
       night_kind: show.night_kind?.trim() ?? '',
       // The mark itself, which can be left over on a show with an artist.
       is_party_night: Boolean(show.is_party_night),

@@ -1066,9 +1066,9 @@ describe('name-only acts and party nights', () => {
       artists: [artistOne],
       text_acts: [{ name: 'Host', kind: null, position: 0 }],
     })
-    expect(wire(nightUpdateFields(showToFormValues(old)))).toEqual({
-      text_acts: [{ name: 'Host', position: 0 }],
-    })
+    expect(wire(toTextActPayloads(showToFormValues(old).artists))).toEqual([
+      { name: 'Host', position: 0 },
+    ])
   })
 
   it('leaves the bill out of an edit that opened and stayed without one', () => {
@@ -1084,13 +1084,29 @@ describe('name-only acts and party nights', () => {
     expect(empty.map(r => r.name)).toEqual([''])
   })
 
-  it('sends stored places back unchanged', () => {
-    expect(wire(nightUpdateFields(showToFormValues(mixed)))).toEqual({
-      text_acts: [{ name: 'Host', position: 1 }, { name: 'Closer', kind: 'DJ set' }],
+  it('leaves an unchanged bill out of an edit', () => {
+    expect(wire(nightUpdateFields(showToFormValues(mixed)))).toEqual({})
+    expect(wire(nightUpdateFields(showToFormValues(party)))).toEqual({})
+  })
+
+  it('sends the stored places back beside a changed name', () => {
+    const form = showToFormValues(mixed)
+    form.artists[3] = { ...form.artists[3], name: 'Last DJ' }
+    expect(wire(nightUpdateFields(form))).toEqual({
+      text_acts: [{ name: 'Host', position: 1 }, { name: 'Last DJ', kind: 'DJ set' }],
     })
-    expect(wire(nightUpdateFields(showToFormValues(party)))).toEqual({
-      text_acts: [{ name: 'DJ Bemo Rouge', kind: 'DJ set' }],
-    })
+  })
+
+  it('sends the text acts, unchanged or none, when they or the last artist go', () => {
+    const form = showToFormValues(mixed)
+    const alone = { ...form, artists: form.artists.filter(row => isNameOnly(row)) }
+    expect(nightUpdateFields(alone).text_acts?.map(act => act.name)).toEqual(['Host', 'Closer'])
+    expect(
+      wire(nightUpdateFields({ ...form, artists: form.artists.filter(row => !isNameOnly(row)) }))
+    ).toEqual({ text_acts: [] })
+    expect(
+      wire(nightUpdateFields({ ...showToFormValues(party), artists: [blank()] }))
+    ).toEqual({ text_acts: [] })
   })
 
   it('keeps a place past the end of the bill while the row has not moved', () => {
@@ -1106,10 +1122,10 @@ describe('name-only acts and party nights', () => {
   it('does not pin an unplaced act when an artist is added under it', () => {
     const form = showToFormValues(party)
     form.artists.push(band('Band A'))
-    expect(wire(nightUpdateFields(form))).toEqual({
-      text_acts: [{ name: 'DJ Bemo Rouge', kind: 'DJ set' }],
-      is_party_night: false,
-    })
+    expect(wire(toTextActPayloads(form.artists))).toEqual([
+      { name: 'DJ Bemo Rouge', kind: 'DJ set' },
+    ])
+    expect(wire(nightUpdateFields(form))).toEqual({ is_party_night: false })
   })
 
   it('moves a placed act up when an artist above it leaves', () => {

@@ -156,7 +156,13 @@ const showFormFields = {
   stored_night: z
     .object({
       has_artists: z.boolean(),
-      has_text_acts: z.boolean(),
+      text_acts: z.array(
+        z.object({
+          name: z.string(),
+          kind: z.string().optional(),
+          position: z.number().optional(),
+        })
+      ),
       night_kind: z.string(),
       is_party_night: z.boolean(),
     })

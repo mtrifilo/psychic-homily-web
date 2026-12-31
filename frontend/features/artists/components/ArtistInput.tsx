@@ -65,7 +65,9 @@ export function ArtistInput({
   // Handle confirming current input value
   const handleConfirm = () => {
     const value = field.state.value?.trim()
-    if (value && !keepTypedName) {
+    // An empty search means nothing was typed since the last pick or confirm, so
+    // the match stands.
+    if (value && searchValue && !keepTypedName) {
       // Check for exact match and use proper casing
       const exactMatch = filteredArtists.find(
         artist => artist.name.toLowerCase() === value.toLowerCase()

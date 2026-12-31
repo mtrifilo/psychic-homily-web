@@ -82,8 +82,11 @@ vi.mock('../hooks/useShowUpdate', () => ({
 // `showDropdown && filteredArtists.length > 0`, so an empty result would
 // suppress the canary state the PSY-724 test relies on.
 vi.mock('@/features/artists/hooks/useArtistSearch', () => ({
-  useArtistSearch: () => ({
-    data: { artists: [{ id: 999, name: 'Match', city: 'Phoenix', state: 'AZ' }] },
+  // No query, no data: the real hook is off for an empty one.
+  useArtistSearch: ({ query }: { query: string }) => ({
+    data: query
+      ? { artists: [{ id: 999, name: 'Match', city: 'Phoenix', state: 'AZ' }] }
+      : undefined,
     isLoading: false,
   }),
 }))
@@ -2353,6 +2356,18 @@ describe('ShowForm: name-only acts and party nights', () => {
     expect(body.text_acts).toEqual([{ name: 'Match' }])
   })
 
+  it('keeps a picked artist, without the box, after the name field is left', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.type(nameInput(), 'Mat')
+    fireEvent.mouseDown(await screen.findByRole('option', { name: /Match/ }))
+    await user.tab()
+    // Past the delay after which leaving the name field settles it.
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(box(NAME_ONLY)).toBeNull()
+    expect(screen.queryByLabelText('Instagram Handle (Optional)')).toBeNull()
+  })
+
   it('bills a typed name that equals an artist as that artist when left alone', async () => {
     const user = userEvent.setup()
     renderWithProviders(<ShowForm mode="create" />)
@@ -2365,7 +2380,8 @@ describe('ShowForm: name-only acts and party nights', () => {
 
   it('does not undo a bill somebody else adds while the form is open', async () => {
     const user = userEvent.setup()
-    const opened = makeShow({ title: 'Film Music', artists: [], text_acts: [], night_kind: null, is_party_night: false })
+    const host = { name: 'Host', kind: null, position: 0, stated_position: 0 }
+    const opened = makeShow({ title: 'Film Music', artists: [], text_acts: [host], night_kind: null, is_party_night: false })
     const { rerender } = renderWithProviders(<ShowForm mode="edit" initialData={opened} />)
     await user.type(screen.getByLabelText(/^Description/i), 'Doors at seven')
     rerender(
@@ -2373,7 +2389,7 @@ describe('ShowForm: name-only acts and party nights', () => {
         mode="edit"
         initialData={{
           ...opened,
-          text_acts: [{ name: 'Host', kind: null, position: 0, stated_position: 0 }],
+          text_acts: [host, { ...host, name: 'DJ', position: 1, stated_position: 1 }],
           night_kind: 'karaoke',
           is_party_night: true,
         }}
@@ -2498,8 +2514,8 @@ describe('ShowForm: name-only acts and party nights', () => {
     expect(screen.getByLabelText('Kind of night (optional)')).toHaveValue('dance party')
 
     const updates = await saved(user)
-    expect(updates).toMatchObject({ artists: [], text_acts: [{ name: 'DJ Bemo Rouge' }] })
-    expect(updates.text_acts[0]).not.toHaveProperty('position')
+    expect(updates).toMatchObject({ artists: [] })
+    expect(updates).not.toHaveProperty('text_acts')
     expect(updates).not.toHaveProperty('night_kind')
     expect(updates).not.toHaveProperty('is_party_night')
   })
