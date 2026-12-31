@@ -8,11 +8,13 @@ After roster ingest + Bandcamp links, pull each artist's Bandcamp discography in
 
 **Proven:** 12XU (133), Feel It (407), Dais (927 / 501 new, 2026-07-03).
 
-Adding tags with a `phk_` token skips the tag rate limit. **Running a release batch again** normally skips what we have. A stored release is a match only when its title is the same or similar **and** it credits one of the item's artists ([the rule](../../../../cli/README.md#release-matching)). Read the dry run for three things:
+Adding tags with a `phk_` token skips the tag rate limit. **Running a release batch again** normally skips what we have. A stored release is a match only when its title is the same or similar **and** it credits one of the item's artists ([the rule](../../../../cli/README.md#release-matching)). Read the dry run for:
 
-- **A SKIP or UPDATE with a similar title.** It may be another release by the same artist ("Demo", "Demo II"). **A SKIP still writes:** its tags, label and catalog number go onto the matched release. Take a wrong match out of the batch before `--confirm`.
-- **A CREATE that says "Title found by another artist".** Nothing goes onto that release. If the two artists are one act under two names, take the item out and give it to the owner.
+- **A SKIP or UPDATE with a similar title.** It may be another release by the same artist ("Demo", "Demo II"). The line shows the artists of both sides. **A SKIP still writes:** its tags, label and catalog number go onto the matched release, and the release's artists are linked to the label. Take a wrong match out of the batch before `--confirm`.
+- **A CREATE of something we hold.** The search needs the title spelled as we store it: "Suffer EP" does not find "Suffer", and "Cafe" does not find "Café". Take it out of the batch.
+- **A CREATE that says "Left alone".** The named release has the title but another artist, or one who is not certain. Nothing goes onto it. If the two artists are one act under two names, take the item out and give it to the owner.
 - **"will not be created", with "it is not certain that".** The artist name matched only in part, one side is a joint name ("A & B"), or each side names an artist the other lacks. Nothing is written for the item. If it is the same release, use the stored artist names in the batch. If not, take it out and add it by hand.
+- **"will not be created", with "it fits several stored releases".** State the `release_year` and `release_type` of the one you mean.
 
 ## Per-artist extraction
 
@@ -65,7 +67,7 @@ Bandcamp does not say which label an album is on. An artist on a label's roster 
 
 The one exception is an album that another source names for that label, such as the label's own catalogue page. Read that source for each album.
 
-The program cannot tell a label you read from one you assumed: `labels` holds names only. It checks the artist, not the label. When items do carry labels, the dry run ends with **"Labels to add to releases we already have"**: one line for each label a stored release would get, with the labels it has now. Check each line against a source, and take out every label you cannot support. A label on a CREATE is not in that list: look for "will be linked after create/resolve".
+The program cannot tell a label you read from one you assumed: `labels` holds names only. It checks the artist, not the label. When items do carry labels, the dry run ends with **"Labels to add to releases we already have"**: one line for each label a stored release would get, with the labels it has now. Check each line against a source, and take out every label you cannot support. A label of a new release is not in that list: it is on the `Labels` line of the CREATE.
 
 ## Tags
 

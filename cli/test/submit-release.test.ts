@@ -44,15 +44,15 @@ function createMockClient(
       if (responses[key]) return responses[key];
       return { artists: [] };
     }
-    // Release search (used by checkDuplicate)
+    // Release search 
     if (path === "/releases/search") {
       if (responses["releases:search"]) return responses["releases:search"];
       return { releases: [] };
     }
-    // Release list (fallback used by checkDuplicate)
-    if (path === "/releases") {
-      if (responses["releases:search"]) return responses["releases:search"];
-      return { releases: [] };
+    const detail = /^\/releases\/(\d+)$/.exec(path);
+    if (detail) {
+      const { releases } = responses["releases:search"] as { releases: Array<{ id: number }> };
+      return releases.find((release) => release.id === Number(detail[1]));
     }
     return {};
   }) as typeof client.get;
@@ -175,8 +175,6 @@ describe("planReleases", () => {
             artists: [{ id: 1, name: "Radiohead" }],
             release_type: "lp",
             release_year: null,
-            bandcamp_url: "",
-            spotify_url: "",
             description: "",
           },
         ],
@@ -218,8 +216,6 @@ describe("planReleases", () => {
             release_type: "lp",
             release_year: 1997,
             release_date: "1997-05-21",
-            bandcamp_url: "",
-            spotify_url: "",
             description: "",
           },
         ],
@@ -523,22 +519,17 @@ describe("submitReleases", () => {
       }
       // Dup-check finds an already-complete release → action = skip
       if (urlStr.includes("/releases")) {
-        return json({
-          releases: [
-            {
-              id: 10,
-              title: "OK Computer",
-              slug: "ok-computer",
-              artists: [{ id: 42, name: "Radiohead" }],
-              release_type: "lp",
-              release_year: 1997,
-              release_date: "1997-05-21",
-              bandcamp_url: "",
-              spotify_url: "",
-              description: "",
-            },
-          ],
-        });
+        const stored = {
+          id: 10,
+          title: "OK Computer",
+          slug: "ok-computer",
+          artists: [{ id: 42, name: "Radiohead" }],
+          release_type: "lp",
+          release_year: 1997,
+          release_date: "1997-05-21",
+          description: "",
+        };
+        return json(/\/releases\/10$/.test(urlStr) ? stored : { releases: [stored] });
       }
       return json({});
     }) as typeof globalThis.fetch;
@@ -598,19 +589,16 @@ describe("submitReleases", () => {
         return json({ success: true });
       }
       if (urlStr.includes("/releases")) {
-        return json({
-          releases: [
-            {
-              id: 10,
-              title: "OK Computer",
-              slug: "ok-computer",
-              artists: [{ id: 42, name: "Radiohead" }],
-              release_type: "lp",
-              release_year: 1997,
-              release_date: "1997-05-21",
-            },
-          ],
-        });
+        const stored = {
+          id: 10,
+          title: "OK Computer",
+          slug: "ok-computer",
+          artists: [{ id: 42, name: "Radiohead" }],
+          release_type: "lp",
+          release_year: 1997,
+          release_date: "1997-05-21",
+        };
+        return json(/\/releases\/10$/.test(urlStr) ? stored : { releases: [stored] });
       }
       return json({});
     }) as typeof globalThis.fetch;
@@ -675,19 +663,16 @@ describe("submitReleases", () => {
         return json({ success: true });
       }
       if (urlStr.includes("/releases")) {
-        return json({
-          releases: [
-            {
-              id: 10,
-              title: "OK Computer",
-              slug: "ok-computer",
-              artists: [{ id: 42, name: "Radiohead" }],
-              release_type: "lp",
-              release_year: 1997,
-              release_date: "1997-05-21",
-            },
-          ],
-        });
+        const stored = {
+          id: 10,
+          title: "OK Computer",
+          slug: "ok-computer",
+          artists: [{ id: 42, name: "Radiohead" }],
+          release_type: "lp",
+          release_year: 1997,
+          release_date: "1997-05-21",
+        };
+        return json(/\/releases\/10$/.test(urlStr) ? stored : { releases: [stored] });
       }
       return json({});
     }) as typeof globalThis.fetch;
@@ -770,6 +755,7 @@ describe("a release credited only to placeholders", () => {
     slug: string;
     release_type?: string;
     release_year?: number;
+    release_date?: string;
     description?: string;
     artists: Array<{ id: number; name: string }>;
     labels: Array<{ name: string }>;
@@ -829,8 +815,8 @@ describe("a release credited only to placeholders", () => {
       if (url.pathname === "/releases/search") {
         const releases = byTitle(param("q")).slice(0, 20);
         return json({
-          // As the server answers: one label at most, and no description.
-          releases: releases.map(({ labels, description, ...r }) => ({
+          // As the server answers: one label at most, no description and no date.
+          releases: releases.map(({ labels, description, release_date, ...r }) => ({
             ...r,
             label_name: labels[0]?.name ?? null,
           })),
@@ -1119,7 +1105,7 @@ describe("a release credited only to placeholders", () => {
 
       const dry = await submit(SUFFER, false);
       expect(dry.output).toContain("CREATE: Suffer");
-      expect(dry.output).toContain('Title found by another artist, left alone: "Suffer" by Bad Religion (ID: 50)');
+      expect(dry.output).toContain('Left alone, by another artist or one who is not certain: "Suffer" by Bad Religion (ID: 50)');
 
       const { result } = await submit(SUFFER);
       expect(result).toMatchObject({ created: 1, updated: 0, skipped: 0, errors: 0 });
@@ -1183,6 +1169,7 @@ describe("a release credited only to placeholders", () => {
     test("finds the artist's release that a full search left out", async () => {
       for (let i = 0; i < 20; i++) store({ title: "Suffer", artists: BAD_RELIGION });
       store({ title: "Suffer", artists: BEAT_HAPPENING });
+      store({ title: "Suffering", artists: BEAT_HAPPENING });
 
       const { result } = await submit(SUFFER);
       expect(result).toMatchObject({ created: 0, updated: 1, errors: 0 });
@@ -1219,8 +1206,58 @@ describe("a release credited only to placeholders", () => {
 
       const { result, output } = await submit(SUFFER);
       expect(result).toMatchObject({ created: 1, errors: 0 });
-      expect(output).toContain('left alone: "Suffer EP" by Beat Happening & Screaming Trees (ID: 50)');
+      expect(output).toContain('Left alone, by another artist or one who is not certain: "Suffer EP" by Beat Happening & Screaming Trees (ID: 50)');
       expect(writesTo(50)).toEqual([]);
+    });
+
+    test("a stored date and description are never overwritten", async () => {
+      store({ title: "Suffer", artists: BEAT_HAPPENING, release_date: "1988-09-08", description: "Old text" });
+
+      const { result } = await submit({ ...SUFFER, release_date: "2015-03-01" });
+      expect(result).toMatchObject({ updated: 1, errors: 0 });
+      expect(writes.find((w) => w.method === "PUT")?.body).toEqual({ release_year: 2001 });
+    });
+
+    test("of several with the title, the one of the same year and type is matched", async () => {
+      store({ title: "Suffer", artists: BEAT_HAPPENING, release_year: 1999 });
+      store({ title: "Suffer", artists: BEAT_HAPPENING, release_year: 2001, release_type: "single" });
+      store({ title: "Suffer", artists: BEAT_HAPPENING, release_year: 2001, release_type: "lp" });
+
+      const matched = await submit({ ...SUFFER, release_type: "lp" }, false);
+      expect(matched.result.actions[0].dupCheck.existingId).toBe(52);
+
+      const { result, output } = await submit(SUFFER);
+      expect(result).toMatchObject({ created: 0, updated: 0, errors: 1 });
+      expect(output).toContain('it fits several stored releases: "Suffer" by Beat Happening (ID: 51, single, 2001), "Suffer" by Beat Happening (ID: 52, lp, 2001)');
+      expect(writes).toEqual([]);
+    });
+
+    test("the same title without an artist goes before a similar title by the artist", async () => {
+      store({ title: "Suffer EP", artists: BEAT_HAPPENING });
+      store({ title: "Suffer", release_year: 2001, labels: [{ name: "Sub Pop" }] });
+
+      expect((await submit(SUFFER)).result.actions[0].dupCheck.existingId).toBe(51);
+      expect(writesTo(50)).toEqual([]);
+    });
+
+    test("only an artist of the stored release joins the label", async () => {
+      store({ title: "Suffer", artists: BEAT_HAPPENING });
+
+      await submit({ ...SUFFER, artists: ["Beat Happening", "Religion"] });
+      expect(writes.filter((w) => w.path === "/admin/labels/0/artists").map((w) => w.body)).toEqual([{ artist_id: 7 }]);
+    });
+
+    test("a match shows the credit of both sides", async () => {
+      store({ title: "Suffer", artists: BEAT_HAPPENING, release_year: 2001, description: "Old text" });
+
+      const { output } = await submit({ ...SUFFER, artists: ["The Beat Happening"] }, false);
+      expect(output).toContain("Suffer by The Beat Happening");
+      expect(output).toContain('matches "Suffer" (ID: 50; by Beat Happening; no label; year 2001)');
+    });
+
+    test("a new release shows its labels, and which the catalog does not have", async () => {
+      const { output } = await submit({ ...SUFFER, labels: ["Sub Pop", "Brand New Label"] }, false);
+      expect(output).toMatch(/Labels:.* Sub Pop, Brand New Label \(not in the catalog yet\)/);
     });
 
     test("the dry run lists a label a stored release would get, with the labels it has", async () => {
@@ -1228,7 +1265,7 @@ describe("a release credited only to placeholders", () => {
 
       const { output } = await submit(SUFFER, false);
       expect(output).toContain(LABELS_HEADING);
-      expect(output).toContain('Label "Sub Pop" on "Suffer" (ID: 50; by Beat Happening; label K Records; no year)');
+      expect(output).toContain('Label Sub Pop: on "Suffer" (ID: 50; by Beat Happening; label K Records; no year)');
       expect(writes).toEqual([]);
     });
 

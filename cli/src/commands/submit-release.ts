@@ -3,12 +3,13 @@ import type { EnvironmentConfig } from "../lib/types";
 import { validateRelease, isNonEmptyString } from "../lib/schemas";
 import {
   classifyAction,
+  classifyMatch,
   compareFields,
+  getFieldsForType,
   noStoredMatch,
   normalizeForComparison,
   type DuplicateCheckResult,
   type FieldComparison,
-  type ReleaseRow,
 } from "../lib/duplicates";
 import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags";
 import type { TagInput, ResolvedTag } from "../lib/tags";
@@ -21,6 +22,7 @@ import {
   mayBeSameRelease,
   type CatalogRelease,
   type IdentifiedRelease,
+  type ReleaseRow,
 } from "../lib/uncreditedReleaseDuplicates";
 import { findCreditedMatch, type ArtistReleases, type Credit } from "../lib/creditedReleaseDuplicates";
 import * as display from "../lib/display";
@@ -79,8 +81,10 @@ interface ReleaseAction {
   unresolvedArtists: string[];
   /** What the label rules left off the release, and why. */
   labelNotes?: string[];
-  /** The stored release this one matched, and the labels it does not have yet and would get. */
-  labelsForStored?: { labels: string[]; stored: CatalogRelease };
+  /** The stored release this one matched. */
+  stored?: CatalogRelease;
+  /** Labels the catalog does not have. They are linked only if the same batch creates them first. */
+  unknownLabels?: string[];
   /** Stored releases with the title, by artists who are others or not certain. They are left alone. */
   alike?: string[];
   validationErrors?: string[];
@@ -164,9 +168,6 @@ function creditsOnlyPlaceholders(
   );
 }
 
-/** The fields GET /releases/{id} returns that a re-submit may fill in when empty. */
-const UNCREDITED_UPDATE_FIELDS = ["release_type", "release_year", "release_date", "description"];
-
 function describeCatalogRelease(release: CatalogRelease): string {
   const facts = [
     release.artists?.length ? `by ${release.artists.map((a) => a.name).join(", ")}` : "no artist",
@@ -178,7 +179,7 @@ function describeCatalogRelease(release: CatalogRelease): string {
   return `"${release.title}" (ID: ${release.id}; ${facts.join("; ")})`;
 }
 
-type Plan = Pick<ReleaseAction, "action" | "dupCheck" | "refusal" | "alike">;
+type Plan = Pick<ReleaseAction, "action" | "dupCheck" | "refusal" | "alike" | "stored">;
 
 /** A release this run already plans to create, which the catalog does not have yet. */
 interface PlannedCreate {
@@ -251,27 +252,32 @@ async function planByLabelAndYear(
         match.releases.map(describeCatalogRelease).join(", "),
         identity,
       );
-    case "same": {
-      const fields = compareFields(
-        match.release as unknown as Record<string, unknown>,
-        release as unknown as Record<string, unknown>,
-        UNCREDITED_UPDATE_FIELDS,
-      );
-      const action = classifyAction(1, fields);
-      return {
-        action,
-        dupCheck: {
-          action,
-          match: "exact",
-          existingId: match.release.id,
-          existingSlug: match.release.slug,
-          existingName: match.release.title,
-          fields,
-          confidence: 1,
-        },
-      };
-    }
+    case "same":
+      return planForStored(release, match.release, 1);
   }
+}
+
+/** Plan a release that is this stored one: only its empty fields are filled in. */
+function planForStored(release: ReleaseInput, stored: CatalogRelease, confidence: number): Plan {
+  const fields = compareFields(
+    stored as unknown as Record<string, unknown>,
+    release as unknown as Record<string, unknown>,
+    getFieldsForType("release"),
+  );
+  const action = classifyAction(confidence, fields);
+  return {
+    action,
+    stored,
+    dupCheck: {
+      action,
+      match: classifyMatch(confidence),
+      existingId: stored.id,
+      existingSlug: stored.slug,
+      existingName: stored.title,
+      fields,
+      confidence,
+    },
+  };
 }
 
 /**
@@ -287,7 +293,16 @@ async function planCredited(
   artistReleases: ArtistReleases,
 ): Promise<Plan> {
   const found = await findCreditedMatch(client, release, credits, artistReleases);
-  if (found.kind === "same") return { action: found.match.action, dupCheck: found.match };
+  if (found.kind === "same") {
+    const stored = await lookup(`release ${found.id}`, () => client.get<CatalogRelease>(`/releases/${found.id}`));
+    return planForStored(release, stored, found.confidence);
+  }
+  if (found.kind === "several") {
+    return refuse(
+      `it fits several stored releases: ${found.releases.map(describeTitleAndArtists).join(", ")}. ` +
+        "State the release_year and release_type of the one you mean.",
+    );
+  }
   if (found.kind === "unclear") {
     return refuse(
       `the title matches ${found.releases.map(describeTitleAndArtists).join(", ")}, and it is not certain that ` +
@@ -302,25 +317,9 @@ async function planCredited(
   return { ...plan, alike: found.alike.map(describeTitleAndArtists) };
 }
 
-function describeTitleAndArtists({ title, id, artists }: ReleaseRow): string {
-  return `"${title}" by ${(artists ?? []).map((artist) => artist.name).join(", ")} (ID: ${id})`;
-}
-
-/** The labels a run would add to the stored release a plan matched. */
-async function planLabelsForStored(
-  client: APIClient,
-  release: ReleaseInput,
-  { existingId }: DuplicateCheckResult,
-): Promise<ReleaseAction["labelsForStored"]> {
-  const labels = distinctLabels(release.labels);
-  if (!existingId || labels.length === 0) return undefined;
-
-  const stored = await lookup(`labels of "${release.title}"`, () =>
-    client.get<CatalogRelease>(`/releases/${existingId}`),
-  );
-  const has = new Set((stored.labels ?? []).map((label) => normalizeForComparison(label.name)));
-  const added = labels.filter((label) => !has.has(normalizeForComparison(label)));
-  return added.length > 0 ? { labels: added, stored } : undefined;
+function describeTitleAndArtists({ title, id, artists, release_type, release_year }: ReleaseRow): string {
+  const facts = [`ID: ${id}`, release_type, release_year].filter(Boolean).join(", ");
+  return `"${title}" by ${(artists ?? []).map((artist) => artist.name).join(", ")} (${facts})`;
 }
 
 /**
@@ -360,7 +359,7 @@ export async function planReleases(
     const labelNotes = dropFalseLabels(release, release.artists.map((artist) => artist.name), rules);
 
     let plan: Plan;
-    let labelsForStored: ReleaseAction["labelsForStored"];
+    let unknownLabels: string[];
     const credits: Credit[] = [];
     const resolvedArtists: ResolvedArtist[] = [];
     const unresolvedArtists: string[] = [];
@@ -382,6 +381,7 @@ export async function planReleases(
 
       const placeholdersOnly = creditsOnlyPlaceholders({ resolvedArtists, unresolvedArtists });
       const identity = await identifyRelease(release, findLabel);
+      unknownLabels = identity.unknownLabels;
       const inThisRun = plannedCreates.some(
         (other) =>
           !(other.credited && !placeholdersOnly) && mayBeSameRelease(identity, other.identity),
@@ -393,7 +393,6 @@ export async function planReleases(
       } else {
         plan = await planCredited(client, release, identity, credits, artistReleases);
       }
-      labelsForStored = await planLabelsForStored(client, release, plan.dupCheck);
       if (plan.action === "create" && (placeholdersOnly || resolvedArtists.length > 0)) {
         plannedCreates.push({ identity, credited: !placeholdersOnly });
       }
@@ -410,20 +409,13 @@ export async function planReleases(
       continue;
     }
 
-    // Show labels that will be linked
-    if (release.labels?.length && !plan.refusal) {
-      for (const label of release.labels) {
-        display.info(`Label "${label}" will be linked after create/resolve`);
-      }
-    }
-
     actions.push({
       release,
       ...plan,
       resolvedArtists,
       unresolvedArtists,
       labelNotes,
-      labelsForStored,
+      unknownLabels,
     });
   }
 
@@ -511,8 +503,11 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
             `Unresolved artists: ${action.unresolvedArtists.join(", ")}`,
           );
         }
+        if (distinctLabels(action.release.labels).length > 0) {
+          display.kv("Labels", distinctLabels(action.release.labels).map((label) => describeLabel(label, action)).join(", "));
+        }
         if (action.alike?.length) {
-          display.info(`Title found by another artist, left alone: ${action.alike.join(", ")}`);
+          display.info(`Left alone, by another artist or one who is not certain: ${action.alike.join(", ")}`);
         }
         if (action.release.external_links?.length) {
           display.kv(
@@ -527,7 +522,7 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
       }
       case "update": {
         display.info(
-          `UPDATE: ${title} (matched: "${action.dupCheck.existingName}", ID: ${action.dupCheck.existingId})`,
+          `UPDATE: ${title}${describeCredits(action)} (matches ${describeMatch(action)})`,
         );
         const newFields = action.dupCheck.fields.filter(
           (f) => f.status === "new_info",
@@ -546,7 +541,7 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
       case "skip": {
         display.kv(
           `SKIP`,
-          `${title} ${dim(`(matches "${action.dupCheck.existingName}", ID: ${action.dupCheck.existingId})`)}`,
+          `${title}${describeCredits(action)} ${dim(`(matches ${describeMatch(action)})`)}`,
         );
         skips++;
         break;
@@ -579,12 +574,28 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
   if (errors > 0) display.error(`${errors} release(s) not submitted, see the errors above`);
 }
 
+/** The artists as the input names them, so that a match can be compared with the stored credit. */
+function describeCredits({ release }: ReleaseAction): string {
+  return release.artists.length > 0 ? ` by ${release.artists.map((artist) => artist.name).join(", ")}` : "";
+}
+
+function describeMatch({ stored, dupCheck }: ReleaseAction): string {
+  return stored ? describeCatalogRelease(stored) : `"${dupCheck.existingName}", ID: ${dupCheck.existingId}`;
+}
+
+function describeLabel(label: string, { unknownLabels }: ReleaseAction): string {
+  return unknownLabels?.includes(label) ? `${label} (not in the catalog yet)` : label;
+}
+
 /** List every label the run would add to a release that is already stored. */
 function displayLabelsForStored(actions: ReleaseAction[]): void {
-  const lines = actions.flatMap(({ labelsForStored }) => {
-    if (!labelsForStored) return [];
-    const { labels, stored } = labelsForStored;
-    return labels.map((label) => `Label "${label}" on ${describeCatalogRelease(stored)}`);
+  const lines = actions.flatMap((action) => {
+    const { release, stored } = action;
+    if (!stored) return [];
+    const has = new Set((stored.labels ?? []).map((label) => normalizeForComparison(label.name)));
+    return distinctLabels(release.labels)
+      .filter((label) => !has.has(normalizeForComparison(label)))
+      .map((label) => `Label ${describeLabel(label, action)}: on ${describeCatalogRelease(stored)}`);
   });
   if (lines.length === 0) return;
 
@@ -687,7 +698,9 @@ async function executeActions(
     const parsedTags = tagResolver
       ? TagResolver.parseTags(action.release.tags as TagInput[] | undefined)
       : [];
-    const artistIds = action.resolvedArtists.map((a) => a.artist_id);
+    // On a stored release only its own artists join the label: another credit may have resolved loosely.
+    const storedArtists = action.stored && new Set((action.stored.artists ?? []).map((artist) => artist.id));
+    const artistIds = action.resolvedArtists.map((a) => a.artist_id).filter((id) => storedArtists?.has(id) ?? true);
     // Overwrite an existing catalog_number when the batch-wide flag is set OR
     // this specific item opted in. Default stays write-once (PSY-1194).
     const overwriteCatalog = shouldOverwriteCatalog(action.release, overwriteAll);

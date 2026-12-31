@@ -9,9 +9,6 @@ import {
   checkDuplicate,
   checkShowDuplicate,
   getFieldsForType,
-  matchByName,
-  releaseCandidate,
-  type ReleaseRow,
 } from "../src/lib/duplicates";
 import { APIClient } from "../src/lib/api";
 import type { EntityType } from "../src/lib/types";
@@ -844,15 +841,6 @@ describe("checkDuplicate — fully-populated re-ingest is a pure skip (field-lis
       expect(result.fields.filter((f) => f.status === "new_info")).toEqual([]);
     });
   }
-});
-
-test("a listed release with identical values in every compared field is a pure skip", () => {
-  const row = Object.fromEntries(getFieldsForType("release").map((field) => [field, `val-${field}`]));
-  const stored = releaseCandidate({ id: 1, slug: "fixture", ...row } as unknown as ReleaseRow);
-  const result = matchByName("release", row, [stored]);
-
-  expect(result).toMatchObject({ action: "skip", existingId: 1 });
-  expect(result.fields.filter((f) => f.status === "new_info")).toEqual([]);
 });
 
 describe("checkDuplicate: a festival is matched by its edition", () => {

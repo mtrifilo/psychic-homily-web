@@ -199,7 +199,9 @@ describe("submit commands fail only the item whose lookup failed", () => {
   ];
   test.each(existing)("a label of a release that is %s is read only while planning", async (_action, extra, first) => {
     reads["/artists/search"] = knownArtists;
-    reads["/releases/search"] = () => ({ releases: [{ id: 12, title: "Known Release", slug: "k", artists: [{ id: 5, name: "A" }] }] });
+    const known = { id: 12, title: "Known Release", slug: "k", artists: [{ id: 5, name: "A" }] };
+    reads["/releases/search"] = () => ({ releases: [known] });
+    reads["/releases/12"] = () => known;
     let labelReads = 0;
     reads["/labels/search"] = () =>
       labelReads++ === 0 ? { labels: [{ id: 3, name: "Good Label", slug: "g" }] } : broken;

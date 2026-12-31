@@ -1,5 +1,5 @@
 import type { APIClient } from "./api";
-import { normalizeForComparison, type ReleaseRow } from "./duplicates";
+import { normalizeForComparison } from "./duplicates";
 import { isPlaceholderArtistName } from "./placeholderArtists";
 
 /**
@@ -28,16 +28,20 @@ export interface IdentifiedRelease extends ReleaseIdentity {
   unknownLabels: string[];
 }
 
-/** The fields of GET /releases/{id} the check reads. */
-export interface CatalogRelease {
+/** The fields of GET /releases and GET /releases/search the checks read. */
+export interface ReleaseRow {
   id: number;
   title: string;
   slug: string;
   release_type?: string;
   release_year?: number | null;
+  artists?: Array<{ id: number; name: string }> | null;
+}
+
+/** The fields of GET /releases/{id} the checks read. */
+export interface CatalogRelease extends ReleaseRow {
   release_date?: string | null;
   description?: string | null;
-  artists?: Array<{ name: string }> | null;
   labels?: Array<{ name: string }> | null;
 }
 
@@ -68,7 +72,7 @@ function labelKeys(release: ReleaseIdentity): Set<string> {
   return new Set((release.labels ?? []).map(normalizeForComparison));
 }
 
-function compareYears(a: ReleaseIdentity, b: ReleaseIdentity): FactComparison {
+export function compareYears(a: ReleaseIdentity, b: ReleaseIdentity): FactComparison {
   const [yearA, yearB] = [yearOf(a), yearOf(b)];
   if (yearA === null || yearB === null) return "unknown";
   return yearA === yearB ? "same" : "different";
@@ -107,7 +111,7 @@ function titleSearchTerm(title: string): string {
   return (longest || title.trim()).slice(0, MAX_SEARCH_LENGTH);
 }
 
-export function creditsNamedArtist(release: Pick<CatalogRelease, "artists">): boolean {
+export function creditsNamedArtist(release: ReleaseRow): boolean {
   return (release.artists ?? []).some((artist) => !isPlaceholderArtistName(artist.name));
 }
 

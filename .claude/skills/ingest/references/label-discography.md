@@ -24,11 +24,13 @@ Flat **catalogue list** pages (often defunct labels) → label + artists + relea
 3. Dry-run → confirm → verify roster `count` + sample `GET /artists/{id}/releases`
 4. **Don't register defunct labels** for refresh (frozen catalog)
 
-**Running a release batch again** normally skips what we have. A stored release is a match only when its title is the same or similar **and** it credits one of the item's artists ([the rule](../../../../cli/README.md#release-matching)). Read the dry run for three things:
+**Running a release batch again** normally skips what we have. A stored release is a match only when its title is the same or similar **and** it credits one of the item's artists ([the rule](../../../../cli/README.md#release-matching)). Read the dry run for:
 
-- **A SKIP or UPDATE with a similar title.** It may be another release by the same artist ("Demo", "Demo II"). **A SKIP still writes:** its tags, label and catalog number go onto the matched release. Take a wrong match out of the batch before `--confirm`.
-- **A CREATE that says "Title found by another artist".** Nothing goes onto that release. If the two artists are one act under two names, take the item out and give it to the owner.
+- **A SKIP or UPDATE with a similar title.** It may be another release by the same artist ("Demo", "Demo II"). The line shows the artists of both sides. **A SKIP still writes:** its tags, label and catalog number go onto the matched release, and the release's artists are linked to the label. Take a wrong match out of the batch before `--confirm`.
+- **A CREATE of something we hold.** The search needs the title spelled as we store it: "Suffer EP" does not find "Suffer", and "Cafe" does not find "Café". Take it out of the batch.
+- **A CREATE that says "Left alone".** The named release has the title but another artist, or one who is not certain. Nothing goes onto it. If the two artists are one act under two names, take the item out and give it to the owner.
 - **"will not be created", with "it is not certain that".** The artist name matched only in part, one side is a joint name ("A & B"), or each side names an artist the other lacks. Nothing is written for the item. If it is the same release, use the stored artist names in the batch. If not, take it out and add it by hand.
+- **"will not be created", with "it fits several stored releases".** State the `release_year` and `release_type` of the one you mean.
 
 The dry run ends with "Labels to add to releases we already have". Compare that list with the catalogue page before `--confirm`.
 

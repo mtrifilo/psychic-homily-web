@@ -1,15 +1,9 @@
 import type { APIClient } from "./api";
-import {
-  matchByName,
-  releaseCandidate,
-  searchReleaseRows,
-  type DuplicateCheckResult,
-  type ReleaseRow,
-} from "./duplicates";
+import { similarityScore } from "./duplicates";
 import { lookup } from "./lookup";
 import { isPlaceholderArtistName } from "./placeholderArtists";
 import { joinsName, sameCreditName } from "./refresh/names";
-import { creditsNamedArtist, sameTitle } from "./uncreditedReleaseDuplicates";
+import { compareYears, creditsNamedArtist, sameTitle, type ReleaseRow } from "./uncreditedReleaseDuplicates";
 
 /**
  * Duplicate check for a release that names an artist. A stored release is the
@@ -24,9 +18,19 @@ export interface Credit {
   artistId?: number;
 }
 
+/** What tells a submitted release from others with its title and artists. */
+export interface CreditedRelease {
+  title: string;
+  release_type?: string;
+  release_year?: number;
+  release_date?: string;
+}
+
 export type CreditedMatch =
-  /** The stored release this is. */
-  | { kind: "same"; match: DuplicateCheckResult }
+  /** The stored release this is. `confidence` is 1 for the very same title. */
+  | { kind: "same"; id: number; confidence: number }
+  /** Several stored releases fit equally well. */
+  | { kind: "several"; releases: ReleaseRow[] }
   /** Releases with this very title whose artists may be the credited ones, or others. */
   | { kind: "unclear"; releases: ReleaseRow[] }
   /**
@@ -42,6 +46,9 @@ export type ArtistReleases = (artistId: number) => Promise<ReleaseRow[]>;
 
 /** The rows GET /releases/search serves at most. It does not say when it dropped some. */
 const SEARCH_LIMIT = 20;
+
+/** The title score from which a release by the same artist is taken for the submitted one. */
+const SIMILAR_TITLE_SCORE = 0.6;
 
 type Relation = "same" | "unclear" | "other";
 
@@ -79,6 +86,27 @@ function relateRelease(credits: Credit[], row: ReleaseRow): Relation | "uncredit
   return credits.some((credit) => artists.some((artist) => relate(credit, artist) === "unclear")) ? "unclear" : "other";
 }
 
+/** The releases that fit best: most credits in common, then the same year, then the same type. */
+function bestFitting(release: CreditedRelease, credits: Credit[], rows: ReleaseRow[]): ReleaseRow[] {
+  const measures = [
+    (row: ReleaseRow) => sharedCredits(credits, row),
+    (row: ReleaseRow) => Number(compareYears(release, row) === "same"),
+    (row: ReleaseRow) => Number(!!release.release_type && release.release_type === row.release_type),
+  ];
+  return measures.reduce((left, measure) => {
+    const best = Math.max(...left.map(measure));
+    return left.filter((row) => measure(row) === best);
+  }, rows);
+}
+
+/** The release with the most similar title, the lowest id first among equals so that every run picks the same. */
+function mostSimilar(title: string, rows: ReleaseRow[]): { row: ReleaseRow; score: number } | undefined {
+  return rows
+    .map((row) => ({ row, score: similarityScore(title, row.title) }))
+    .filter(({ score }) => score >= SIMILAR_TITLE_SCORE)
+    .sort((a, b) => b.score - a.score || a.row.id - b.row.id)[0];
+}
+
 /**
  * Stored releases that may have this title. A full search may have left out the
  * artist's own release, so then all releases of the credited artists are read.
@@ -89,23 +117,25 @@ async function candidateRows(
   credits: Credit[],
   artistReleases: ArtistReleases,
 ): Promise<{ rows: ReleaseRow[]; searchWasFull: boolean }> {
-  const found = await searchReleaseRows(client, title);
+  const { releases } = await client.get<{ releases?: ReleaseRow[] }>("/releases/search", { q: title });
+  const found = releases ?? [];
   if (found.length < SEARCH_LIMIT) return { rows: found, searchWasFull: false };
 
   const rows = new Map(found.map((row) => [row.id, row]));
   for (const id of new Set(credits.flatMap((credit) => credit.artistId ?? []))) {
-    for (const row of await artistReleases(id)) rows.set(row.id, row);
+    for (const row of await artistReleases(id)) if (sameTitle({ title }, row)) rows.set(row.id, row);
   }
   return { rows: [...rows.values()], searchWasFull: true };
 }
 
 /**
- * Compare a release that names an artist with the catalog. Throws a LookupError
- * when the catalog cannot be read.
+ * Compare a release that names an artist with the catalog. The very same title
+ * always goes before a similar one. Throws a LookupError when the catalog
+ * cannot be read.
  */
 export async function findCreditedMatch(
   client: APIClient,
-  release: { title: string },
+  release: CreditedRelease,
   allCredits: Credit[],
   artistReleases: ArtistReleases,
 ): Promise<CreditedMatch> {
@@ -116,22 +146,25 @@ export async function findCreditedMatch(
 
   const groups = { same: [], unclear: [], other: [], uncredited: [] } as Record<Relation | "uncredited", ReleaseRow[]>;
   for (const row of rows) groups[relateRelease(credits, row)].push(row);
-  const closest = (among: ReleaseRow[]) =>
-    matchByName("release", release as unknown as Record<string, unknown>, among.map(releaseCandidate));
   const withThisTitle = (among: ReleaseRow[]) => among.filter((row) => sameTitle(release, row));
 
-  // Of equally close titles the first wins, so the release with the most credits in common goes first.
-  const match = closest(groups.same.sort((a, b) => sharedCredits(credits, b) - sharedCredits(credits, a)));
-  const releases = withThisTitle(groups.unclear);
-  const matchHasThisTitle = sameTitle(release, { title: match.existingName ?? "" });
-  if (match.existingId && (matchHasThisTitle || releases.length === 0)) return { kind: "same", match };
-  if (releases.length > 0) return { kind: "unclear", releases };
+  const same = bestFitting(release, credits, withThisTitle(groups.same));
+  if (same.length === 1) return { kind: "same", id: same[0].id, confidence: 1 };
+  if (same.length > 1) return { kind: "several", releases: same };
 
-  const similar = closest(groups.unclear).existingId;
+  const unclear = withThisTitle(groups.unclear);
+  if (unclear.length > 0) return { kind: "unclear", releases: unclear };
+
+  const similar = mostSimilar(release.title, groups.same);
+  if (similar && withThisTitle(groups.uncredited).length === 0) {
+    return { kind: "same", id: similar.row.id, confidence: similar.score };
+  }
+
+  const uncertain = mostSimilar(release.title, groups.unclear);
   return {
     kind: "none",
-    alike: [...withThisTitle(groups.other), ...groups.unclear.filter((row) => row.id === similar)],
+    alike: [...withThisTitle(groups.other), ...(uncertain ? [uncertain.row] : [])],
     // A full search may have left out a release without an artist.
-    uncreditedTitle: searchWasFull || closest(groups.uncredited).existingId !== undefined,
+    uncreditedTitle: searchWasFull || withThisTitle(groups.uncredited).length > 0,
   };
 }
