@@ -20,24 +20,24 @@ import (
 	"psychic-homily-backend/internal/config"
 )
 
-// Connect opens the database that envFile names with open, and gives the name of
-// its environment.
-func Connect(envFile string, open func(*config.Config) error) (environment string, err error) {
+// Connect opens the database that envFile names with open. The environment that
+// the file names is in the process's own environment afterwards.
+func Connect(envFile string, open func(*config.Config) error) error {
 	if err := LoadNamedEnv(envFile, config.EnvDatabaseURL, config.EnvEnvironment); err != nil {
-		return "", err
+		return err
 	}
 	cfg, err := config.Load()
 	if err != nil {
-		return "", fmt.Errorf("load config: %w", err)
+		return fmt.Errorf("load config: %w", err)
 	}
 	// Before connecting, whose error quotes a string it cannot parse.
 	if _, err := pgconn.ParseConfig(cfg.Database.URL); err != nil {
-		return "", fmt.Errorf("%s cannot be parsed", config.EnvDatabaseURL)
+		return fmt.Errorf("%s cannot be parsed", config.EnvDatabaseURL)
 	}
 	if err := open(cfg); err != nil {
-		return "", fmt.Errorf("connect db: %w", err)
+		return fmt.Errorf("connect db: %w", err)
 	}
-	return os.Getenv(config.EnvEnvironment), nil
+	return nil
 }
 
 // ApplyOptions are the flags of a command that writes a reviewed plan with ApplyRun.

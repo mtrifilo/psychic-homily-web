@@ -93,6 +93,7 @@ import (
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-fills/fills"
 	"psychic-homily-backend/db"
+	"psychic-homily-backend/internal/config"
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
 )
@@ -141,13 +142,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	environment, err := mbtool.Connect(opts.EnvFile, db.Connect)
-	if err != nil {
+	if err := mbtool.Connect(opts.EnvFile, db.Connect); err != nil {
 		log.Fatal(err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, db.GetDB(), environment, opts, os.Stdout); err != nil {
+	if err := run(ctx, db.GetDB(), os.Getenv(config.EnvEnvironment), opts, os.Stdout); err != nil {
 		log.Fatal(err)
 	}
 }
