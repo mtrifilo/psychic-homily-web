@@ -14,10 +14,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -46,6 +46,23 @@ const (
 	serverCommandTimeout = time.Minute
 )
 
+// sessionIDEnv names the testcontainers session a process belongs to.
+const sessionIDEnv = "TESTCONTAINERS_SESSION_ID"
+
+// init puts each test binary in a testcontainers session of its own, and so
+// gives it a reaper of its own. By default all binaries of one `go test` run
+// share a reaper, which exits ten seconds after its last client; a binary that
+// starts while it is being removed attaches to it and cannot start any
+// container. testcontainers reads the variable once, on its first use.
+func init() {
+	if os.Getenv(sessionIDEnv) != "" {
+		return
+	}
+	if err := os.Setenv(sessionIDEnv, uuid.NewString()); err != nil {
+		panic(fmt.Sprintf("set %s: %v", sessionIDEnv, err))
+	}
+}
+
 // testServer is a running Postgres server with a migrated template database.
 type testServer struct {
 	container testcontainers.Container
@@ -55,7 +72,7 @@ type testServer struct {
 
 	// lifeline keeps the server running; see attachLifeline. It must stay
 	// reachable, because a garbage-collected connection is closed.
-	lifeline types.HijackedResponse
+	lifeline client.HijackedResponse
 }
 
 // sharedTestServer returns the test binary's one server, starting and
@@ -139,28 +156,29 @@ func containerLogs(ctx context.Context, ctr testcontainers.Container) string {
 // the data and stops Postgres. The kernel closes it however the process ends:
 // an exit, a -timeout panic, a kill.
 //
-// The testcontainers reaper removes the stopped container but cannot stop the
-// server in time. It serves every test binary of one `go test` run and acts
-// only after the last one has exited, so a whole-suite run would collect one
-// idle server, with its data, per package. The container is not created with
+// The testcontainers reaper removes the stopped container but does not stop the
+// server in time: it acts only ten seconds after the process has ended, while
+// the next packages of a whole-suite run start servers of their own, and not at
+// all where it is disabled. The container is not created with
 // Docker's AutoRemove because a server that fails to start would then take its
 // exit code and log with it.
-func attachLifeline(ctx context.Context, containerID string) (types.HijackedResponse, error) {
+func attachLifeline(ctx context.Context, containerID string) (client.HijackedResponse, error) {
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
-		return types.HijackedResponse{}, err
+		return client.HijackedResponse{}, err
 	}
 	// An attached connection outlives the client that opened it.
 	defer func() { _ = docker.Close() }()
 
-	exec, err := docker.ContainerExecCreate(ctx, containerID, container.ExecOptions{
+	exec, err := docker.ExecCreate(ctx, containerID, client.ExecCreateOptions{
 		AttachStdin: true,
 		Cmd:         []string{"sh", "-c", `cat >/dev/null; rm -rf "$PGDATA"; kill -QUIT 1`},
 	})
 	if err != nil {
-		return types.HijackedResponse{}, err
+		return client.HijackedResponse{}, err
 	}
-	return docker.ContainerExecAttach(ctx, exec.ID, container.ExecAttachOptions{})
+	attached, err := docker.ExecAttach(ctx, exec.ID, client.ExecAttachOptions{})
+	return attached.HijackedResponse, err
 }
 
 // createTemplate builds the migrated template and closes it to connections:

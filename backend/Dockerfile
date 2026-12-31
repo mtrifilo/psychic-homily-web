@@ -1,5 +1,5 @@
 # Build stage
-FROM golang:1.24-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 
 # Install git and ca-certificates (needed for go mod download)
 RUN apk add --no-cache git ca-certificates
@@ -89,12 +89,12 @@ COPY layout/fa2-layout.mjs ./
 # base, which measured only ~5MB better than this and moves 50MB out of a
 # registry-shared official blob into an app-specific layer.
 #
-# Scope, so this is not mistaken for completeness. Still floating, deliberately:
-# the builder's `golang:1.24-alpine`, and Go's math.Sin/Cos/Hypot sit in the
-# seeding and Procrustes paths, so the Go side is a second float input. It is
-# accepted as lower risk, and pinning it would have to move every `go-version`
-# under .github/ in lockstep. The apk packages below also stay unpinned so security fixes
-# keep arriving. Freezing this base does mean Alpine's own patches now wait for a
+# Scope, so this is not mistaken for completeness. Go's math.Sin/Cos/Hypot sit in
+# the seeding and Procrustes paths, so the Go version is a second float input. The
+# builder names a full Go patch release, and backend/go.mod's `go` line and every
+# `go-version` under .github/ must name the same one, so tests run the math
+# production runs. The builder has no digest: its Alpine base and
+# the apk packages below stay unpinned so security fixes keep arriving. Freezing this base does mean Alpine's own patches now wait for a
 # manual bump, which is the trade reproducibility asks for.
 #
 # THIS FILE IS THE SOURCE OF TRUTH for the Node version. CI does not restate

@@ -44,10 +44,10 @@ updates:
     commit-message:
       prefix: "chore(docker)"
     ignore:
-      # The builder's `golang:1.24-alpine` floats ON PURPOSE (see the "Scope"
-      # paragraph of the NODE PIN comment in backend/Dockerfile). A Go bump is
-      # not a base-image bump: it has to move every `go-version` under
-      # .github/ in the same change, so an automated PR touching only the
+      # The builder's Go version is one of a set that moves together (see the
+      # "Scope" paragraph of the NODE PIN comment in backend/Dockerfile): the
+      # `go` line in backend/go.mod and every `go-version` under .github/
+      # name the same release, so an automated PR touching only the
       # Dockerfile would be actively misleading. Bump Go as its own deliberate
       # ticket.
       - dependency-name: "golang"

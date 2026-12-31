@@ -67,7 +67,7 @@ Everything below is for people who want to run or change the code.
 
 ### Run it on your computer
 
-You need [Go](https://go.dev/) 1.24.5 or newer, a recent [Bun](https://bun.sh/) and [Docker](https://www.docker.com/). Ports 3000, 5432 and 8080 must be free. You do not need any API keys to browse the sample data.
+You need [Go](https://go.dev/) 1.27.5 or newer, a recent [Bun](https://bun.sh/) and [Docker](https://www.docker.com/). Ports 3000, 5432 and 8080 must be free. You do not need any API keys to browse the sample data.
 
 **1. Set up the database.** The example settings work as they are. Docker Compose needs both files, so keep them the same.
 

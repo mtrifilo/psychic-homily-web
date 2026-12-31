@@ -12,8 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
@@ -126,7 +125,8 @@ func TestLifeline_ServerStopsWithAKilledProcess(t *testing.T) {
 		_ = child.Process.Kill()
 		<-exited
 		for _, id := range containersOf(t, child.Process.Pid) {
-			assert.NoError(t, docker.ContainerRemove(context.Background(), id, container.RemoveOptions{Force: true, RemoveVolumes: true}))
+			_, err := docker.ContainerRemove(context.Background(), id, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
+			assert.NoError(t, err)
 		}
 	})
 
@@ -140,8 +140,8 @@ func TestLifeline_ServerStopsWithAKilledProcess(t *testing.T) {
 		t.Fatalf("the child exited without a server: %v\n%s", <-exited, output.String())
 	}
 	running := func() bool {
-		inspected, err := docker.ContainerInspect(context.Background(), id)
-		return err != nil || inspected.State.Running
+		inspected, err := docker.ContainerInspect(context.Background(), id, client.ContainerInspectOptions{})
+		return err != nil || inspected.Container.State.Running
 	}
 	require.True(t, running(), "the server runs while its process does")
 
@@ -180,13 +180,13 @@ func dockerClient(t *testing.T) *testcontainers.DockerClient {
 // containersOf lists the containers a process started, running or not.
 func containersOf(t *testing.T, pid int) []string {
 	t.Helper()
-	list, err := dockerClient(t).ContainerList(context.Background(), container.ListOptions{
+	list, err := dockerClient(t).ContainerList(context.Background(), client.ContainerListOptions{
 		All:     true,
-		Filters: filters.NewArgs(filters.Arg("label", processLabel+"="+strconv.Itoa(pid))),
+		Filters: client.Filters{}.Add("label", processLabel+"="+strconv.Itoa(pid)),
 	})
 	require.NoError(t, err)
-	ids := make([]string, 0, len(list))
-	for _, c := range list {
+	ids := make([]string, 0, len(list.Items))
+	for _, c := range list.Items {
 		ids = append(ids, c.ID)
 	}
 	return ids

@@ -38,8 +38,7 @@ var ErrRunning = errors.New("another run is going")
 var errNotOurs = errors.New("not marked as this job's, left alone")
 
 // state is the job's own folder. Every file operation in it goes through root,
-// which cannot reach outside it; only renames use path, because os.Root has
-// none in Go 1.24.
+// which cannot reach outside it; only renames use path.
 //
 // The folder is flat: a marker, the lock, the status file, and directories that
 // each hold a marker, regular files and at most one subdirectory, mbdump. A

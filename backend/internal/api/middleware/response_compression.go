@@ -11,29 +11,14 @@ import (
 
 // compressionLevel is the gzip level applied to compressible responses.
 //
-// 5 is chi's documented "sensible value", and past it the size curve flattens
-// while CPU keeps climbing — level 6 measured marginally WORSE than 5 on the
-// overview payload.
+// 5 is chi's documented "sensible value". A lower level trades more bytes for
+// less CPU, and those bytes are user-perceived latency on a public, anonymous,
+// mobile-first surface. REVISIT THIS if CPU on the shared Railway container ever
+// becomes the binding constraint.
 //
-// THE REAL COST OF ANY LEVEL ABOVE 1 IS A FIXED PER-REQUEST ONE, not compression
-// throughput, and it is worth writing down because it is invisible from here.
-// chi's `selectEncoder` runs at the top of EVERY request that sends
-// `Accept-Encoding: gzip` — which is every browser, and Go's own http.Client —
-// and calls `Reset` on a pooled writer before it knows the content type or the
-// status. For flate levels 2-9 `(*compressor).reset` clears `hashHead` and
-// `hashPrev`: 512 KB + 128 KB = 640 KB memset, benchmarked at ~21 µs. Level 1
-// takes flate's BestSpeed branch, which resets an offset counter and touches
-// nothing. So a 304 costs ~22 µs at level 5 against ~1 µs at level 1, and the
-// overview's repeat traffic is almost entirely 304s.
-//
-// Level 5 is still the right call, and the tradeoff is a byte-vs-CPU one rather
-// than a free lunch: level 1 would cost ~15% more bytes on the payload this
-// exists for (measured 223,590 vs 190,673) and 2-9% on ordinary list responses.
-// Those bytes are on a public, anonymous, mobile-first surface where they are
-// user-perceived latency, while ~21 µs of server CPU is not — it is roughly 0.2%
-// of one core at 100 req/s. REVISIT THIS if CPU on the shared Railway container
-// ever becomes the binding constraint; level 1 is the lever, and level 2 does not
-// help because only level 1 escapes the memset.
+// chi's `selectEncoder` resets a pooled writer at the top of EVERY request that
+// sends `Accept-Encoding: gzip`, before it knows the content type or the status,
+// so a 304 pays for that reset too.
 //
 // Fixed rather than configurable on purpose: an env knob for a compression level
 // is mostly a way to accidentally ship level 9 to a shared container.
@@ -62,10 +47,9 @@ const compressionLevel = 5
 // `application/json` (every Huma read) and `application/atom+xml` (the follows
 // activity feed). Deliberately NOT enumerated here: an explicit list would be a
 // second place to forget a content type. The set is a floor rather than a
-// perfect fit — `text/calendar` (the ICS feeds) and `text/markdown` (the show
-// export) are both outside it and would compress well — but both are
-// low-traffic attachment downloads, and widening the set is a separate decision
-// from establishing that compression happens at all.
+// perfect fit: `text/calendar` (the ICS feeds) is outside it and would compress
+// well, but it is a low-traffic attachment download, and widening the set is a
+// separate decision from establishing that compression happens at all.
 //
 // NO `ENABLE_*` FLAG, which is a deviation from the rollout convention its
 // neighbours in the mounting chain follow (see routes.PublicReadRateLimiter) and
