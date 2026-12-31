@@ -32,6 +32,7 @@ const data = (over: Partial<SceneWindowData> = {}): SceneWindowData => ({
   city: 'Phoenix',
   state: 'AZ',
   timezone: 'America/Phoenix',
+  isoWeek: '2026-W34',
   days: [day('2026-08-21', [show()]), day('2026-08-22'), day('2026-08-23')],
   rendered: 1,
   truncated: false,

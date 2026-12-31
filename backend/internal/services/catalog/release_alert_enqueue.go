@@ -16,13 +16,14 @@ import (
 // Accrual for the artist new-release weekly roundup.
 //
 // Releases have no visibility transition (insert is publication), so the hook is
-// the insert itself, inside createReleaseTx. Its callers, CreateRelease and
-// FindOrCreateReleaseByReleaseGroupMBID, are the only service-layer release
-// creators; the seed commands and e2e fixtures bypass it and correctly accrue
-// nothing, so an integration test must go through the funnel.
+// the insert itself, inside createReleaseTx, which CreateRelease and
+// FindOrCreateReleaseByReleaseGroupMBID call, and CreateMusicBrainzAlbumsTx, which
+// announces fewer. These are the only service-layer release creators; the seed
+// commands and e2e fixtures bypass them and correctly accrue nothing, so an
+// integration test must go through the funnel.
 //
-// No backfill: artist_release_alert_batch ships empty and only this function
-// writes to it. A merge can move rows but never manufacture one.
+// No backfill: artist_release_alert_batch ships empty and only
+// accrueReleaseAlerts writes to it. A merge can move rows but never manufacture one.
 
 // artistReleaseFollowEntityType is the bookmark entity type these alerts
 // subscribe on, read from the model so the follower WHERE clause and
@@ -81,35 +82,45 @@ func enqueueArtistReleaseAlerts(tx *gorm.DB, release *catalogm.Release, artistID
 		return
 	}
 
-	week := AlertWeekStart(now).Format(time.DateOnly)
-
-	// One statement for every credited artist. ON CONFLICT DO NOTHING against
-	// the (artist_id, release_id) primary key means a re-import or correction
-	// that reaches this funnel again writes nothing, and settles the
-	// concurrent-create race.
-	//
-	// No question mark may appear inside an SQL comment here: GORM binds every
-	// literal question mark in the text as a placeholder, a comment's included.
-	err := tx.Transaction(func(itx *gorm.DB) error {
-		return itx.Exec(`
-			INSERT INTO artist_release_alert_batch (artist_id, release_id, alert_week, created_at)
-			SELECT a.id, ?, ?::date, ?
-			FROM unnest(?::bigint[]) AS a(id)
-			WHERE EXISTS (
-			        SELECT 1 FROM user_bookmarks b
-			        WHERE b.entity_type = ?
-			          AND b.action = ?
-			          AND b.entity_id = a.id
-			      )
-			ON CONFLICT DO NOTHING
-		`,
-			release.ID, week, now,
-			pq.Array(artistIDs),
-			artistReleaseFollowEntityType, string(engagementm.BookmarkActionFollow),
-		).Error
-	})
+	credits := make([]catalogm.ArtistRelease, 0, len(artistIDs))
+	for _, id := range artistIDs {
+		credits = append(credits, catalogm.ArtistRelease{ArtistID: id, ReleaseID: release.ID})
+	}
+	err := tx.Transaction(func(itx *gorm.DB) error { return accrueReleaseAlerts(itx, credits, now) })
 	if err != nil {
 		slog.Default().Warn("release-alert accrual failed (release create unaffected)",
-			"release_id", release.ID, "week", week, "error", err)
+			"release_id", release.ID, "week", AlertWeekStart(now).Format(time.DateOnly), "error", err)
 	}
+}
+
+// accrueReleaseAlerts puts credits of announceable releases in the roundups of
+// now's week, with one statement for all of them.
+//
+// ON CONFLICT DO NOTHING against the (artist_id, release_id) primary key means a
+// re-import or correction that gets here again writes nothing, and settles the
+// concurrent-create race.
+//
+// No question mark may appear inside an SQL comment here: GORM binds every
+// literal question mark in the text as a placeholder, a comment's included.
+func accrueReleaseAlerts(tx *gorm.DB, credits []catalogm.ArtistRelease, now time.Time) error {
+	artistIDs, releaseIDs := make([]uint, len(credits)), make([]uint, len(credits))
+	for i, c := range credits {
+		artistIDs[i], releaseIDs[i] = c.ArtistID, c.ReleaseID
+	}
+	return tx.Exec(`
+		INSERT INTO artist_release_alert_batch (artist_id, release_id, alert_week, created_at)
+		SELECT c.artist_id, c.release_id, ?::date, ?
+		FROM unnest(?::bigint[], ?::bigint[]) AS c(artist_id, release_id)
+		WHERE EXISTS (
+		        SELECT 1 FROM user_bookmarks b
+		        WHERE b.entity_type = ?
+		          AND b.action = ?
+		          AND b.entity_id = c.artist_id
+		      )
+		ON CONFLICT DO NOTHING
+	`,
+		AlertWeekStart(now).Format(time.DateOnly), now,
+		pq.Array(artistIDs), pq.Array(releaseIDs),
+		artistReleaseFollowEntityType, string(engagementm.BookmarkActionFollow),
+	).Error
 }

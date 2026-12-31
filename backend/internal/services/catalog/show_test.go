@@ -1787,7 +1787,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_Writes
 		&contracts.UpdateShowRequest{DoorPrice: contracts.NullableSet(25.0)},
 		nil,
 		nil,
-		true,
+		deleteAsAdmin(),
 	)
 	suite.Require().NoError(err)
 	suite.Require().NotNil(resp.DoorPrice)
@@ -1815,7 +1815,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_VenueB
 		&contracts.UpdateShowRequest{},
 		[]contracts.CreateShowVenue{{ID: &venue.ID, Name: "Hall Ohne Zone", City: "Berlin", State: ""}},
 		nil,
-		true,
+		deleteAsAdmin(),
 	)
 
 	suite.Require().NoError(err)
@@ -1832,7 +1832,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_VenueB
 		&contracts.UpdateShowRequest{},
 		[]contracts.CreateShowVenue{{Name: "Hall Ohne Zone", City: "Berlin", State: ""}},
 		nil,
-		true,
+		deleteAsAdmin(),
 	)
 	suite.Require().Error(err)
 	suite.Contains(err.Error(), "venue state is required")
@@ -1876,7 +1876,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_SetsSh
 	music := time.Date(2026, 6, 15, 20, 0, 0, 0, time.UTC)
 
 	resp, _, err := suite.showService.UpdateShowWithRelations(created.ID,
-		&contracts.UpdateShowRequest{DoorsAt: contracts.NullableSet(doors), MusicAt: contracts.NullableSet(music)}, nil, nil, true)
+		&contracts.UpdateShowRequest{DoorsAt: contracts.NullableSet(doors), MusicAt: contracts.NullableSet(music)}, nil, nil, deleteAsAdmin())
 
 	suite.Require().NoError(err)
 	suite.Require().NotNil(resp.DoorsAt)
@@ -1905,7 +1905,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_Preser
 	newArtists := []contracts.CreateShowArtist{
 		{Name: "Replacement Headliner", IsHeadliner: boolPtr(true)},
 	}
-	resp, _, err := suite.showService.UpdateShowWithRelations(created.ID, nil, nil, newArtists, true)
+	resp, _, err := suite.showService.UpdateShowWithRelations(created.ID, nil, nil, newArtists, deleteAsAdmin())
 
 	suite.Require().NoError(err)
 	suite.Require().NotNil(resp.DoorsAt)
@@ -1921,7 +1921,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_Replac
 		{Name: "Replacement Opener", IsHeadliner: boolPtr(false)},
 	}
 
-	resp, _, err := suite.showService.UpdateShowWithRelations(created.ID, nil, nil, newArtists, true)
+	resp, _, err := suite.showService.UpdateShowWithRelations(created.ID, nil, nil, newArtists, deleteAsAdmin())
 
 	suite.Require().NoError(err)
 	suite.Require().Len(resp.Artists, 2)
@@ -1937,7 +1937,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_Replac
 		{Name: "Replacement Venue", City: "Tempe", State: "AZ"},
 	}
 
-	resp, _, err := suite.showService.UpdateShowWithRelations(created.ID, nil, newVenues, nil, true)
+	resp, _, err := suite.showService.UpdateShowWithRelations(created.ID, nil, newVenues, nil, deleteAsAdmin())
 
 	suite.Require().NoError(err)
 	suite.Require().Len(resp.Venues, 1)
@@ -1957,7 +1957,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_Orphan
 		{Name: "Brand New Star", IsHeadliner: boolPtr(true)},
 	}
 
-	_, orphans, err := suite.showService.UpdateShowWithRelations(created.ID, nil, nil, newArtists, true)
+	_, orphans, err := suite.showService.UpdateShowWithRelations(created.ID, nil, nil, newArtists, deleteAsAdmin())
 
 	suite.Require().NoError(err)
 	suite.Require().Len(orphans, 1)
@@ -2002,7 +2002,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_NoOrph
 		{Name: "Different Artist", IsHeadliner: boolPtr(true)},
 	}
 
-	_, orphans, err := suite.showService.UpdateShowWithRelations(showA.ID, nil, nil, newArtists, true)
+	_, orphans, err := suite.showService.UpdateShowWithRelations(showA.ID, nil, nil, newArtists, deleteAsAdmin())
 
 	suite.Require().NoError(err)
 	// "Shared Artist" is still on Show B, so it should NOT be orphaned

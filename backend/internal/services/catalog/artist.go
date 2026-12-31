@@ -576,13 +576,11 @@ func (s *ArtistService) UpdateArtist(artistID uint, req *contracts.UpdateArtistR
 // here — see entity_ref_delete.go, and the seeding sweep in
 // artist_delete_refs_test.go that fails by name when a new table has no answer.
 //
-// WHO MAY CALL IT. This is the only catalog delete that is not admin-only, and
-// the sweep is what makes that matter: an unprivileged caller now destroys other
-// people's follows, crate items, tag votes and subscriptions rather than merely
-// stranding them. So a non-admin may delete an artist only while it is INERT:
-// no shows, and no swept row belonging to anyone but the caller. An admin
-// deletes outright, as the five sibling paths already do. The inertness rule and
-// what it deliberately does not cover live in entity_delete_gate.go.
+// WHAT IT REFUSES. checkArtistDelete holds the rule. An artist with a show, a
+// release, a label, a festival slot, a radio play, a band membership or something
+// a person recorded is refused to everyone, admins included. A caller who is not an admin is also
+// refused when the sweep would destroy other people's follows, crate items, tags,
+// tag votes or subscriptions (entity_delete_gate.go).
 func (s *ArtistService) DeleteArtist(artistID uint, actor contracts.EntityDeleteActor) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
@@ -595,15 +593,24 @@ func (s *ArtistService) DeleteArtist(artistID uint, actor contracts.EntityDelete
 		// takes the same lock) and against another concurrent delete of the same
 		// artist.
 		//
-		// It does NOT close the reference-writer race, and it is worth being exact
-		// about that rather than implying a guarantee: FollowService.Follow,
-		// CreateBookmark and AddTagToEntity take no lock and never read the artist
-		// row, so a follow or a tag committed after the sweep still strands the
-		// row this ticket exists to remove. Closing that would mean teaching each
-		// writer to take a SHARE lock on the entity the way SaveRelease already
-		// does, which is a change to the write paths rather than to this one.
-		// The window is small and the residue is one dangling row, which is the
-		// same state the whole endpoint was in before PSY-1868.
+		// It also orders it against every insert of a row with a foreign key to
+		// artists, and every update that sets that key, because Postgres takes a
+		// KEY SHARE lock on the artist for those. A credit being added either commits
+		// first, and the check below, which reads after this lock, refuses over it;
+		// or it waits for this delete and then fails on its foreign key.
+		//
+		// An update of another column of such a row takes no lock on the artist. Two
+		// of those can turn a row that lets the delete through into one that refuses:
+		// a person joining a computed link, for which CreateRelationship locks the
+		// artists itself, and a verdict on a link suggestion, for which
+		// lockLinkSuggestions is called below.
+		//
+		// It does NOT close the race with writers of the polymorphic tables, which
+		// have no foreign key: FollowService.Follow, CreateBookmark and
+		// AddTagToEntity take no lock and never read the artist row, so a follow or
+		// a tag committed after the sweep leaves one dangling row. Closing that
+		// would mean teaching each writer to take a SHARE lock on the entity the way
+		// SaveRelease does.
 		var artist catalogm.Artist
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&artist, artistID).Error
 		if err != nil {
@@ -613,58 +620,36 @@ func (s *ArtistService) DeleteArtist(artistID uint, actor contracts.EntityDelete
 			return fmt.Errorf("failed to get artist: %w", err)
 		}
 
-		// Check if artist is associated with any shows
-		var count int64
-		err = tx.Model(&catalogm.ShowArtist{}).Where("artist_id = ?", artistID).Count(&count).Error
+		if err := lockLinkSuggestions(tx, artistID); err != nil {
+			return err
+		}
+
+		// In this transaction and in front of the first write, so a refusal leaves
+		// everything as it was.
+		//
+		// The transaction runs at READ COMMITTED, so the check and the sweep read
+		// separate snapshots. The locks above keep the rows in artistFKDecisions as
+		// the check saw them. An engagement row committed in between is destroyed by
+		// the sweep as if the check had passed on it, because its writers take no
+		// lock on the artist.
+		refusal, err := checkArtistDelete(tx, artistID, actor)
 		if err != nil {
-			return fmt.Errorf("failed to check artist associations: %w", err)
+			return err
+		}
+		if refusal != nil {
+			// The caller gets the reason, the operator the exact references.
+			slog.Default().Info("artist delete refused",
+				"artist_id", artistID,
+				"user_id", actor.UserID,
+				"code", refusal.err.Code,
+				"blocked_by", refusal.blockedBy,
+			)
+			return refusal.err
 		}
 
-		if count > 0 {
-			return apperrors.ErrArtistHasShows(artistID, count)
+		if err := clearComputedArtistLinks(tx, artistID); err != nil {
+			return err
 		}
-
-		// The access gate, inside the transaction and immediately in front of the
-		// sweep it guards.
-		//
-		// Both placements are load-bearing. Inside the transaction, a refusal aborts
-		// the same unit of work the sweep would have run, so no partial state
-		// escapes. Immediately in front of it, the window between "nobody else has
-		// engaged with this artist" and "its rows are destroyed" is as narrow as
-		// this method can make it.
-		//
-		// Note what the transaction does NOT give: this runs at READ COMMITTED, so
-		// the gate's SELECTs and the sweep's DELETEs take separate snapshots. The
-		// transaction makes the OUTCOME atomic, not the observation.
-		//
-		// So the window is NOT zero, and the residue is worth naming: an engagement
-		// row committed inside it is destroyed by the sweep as if the gate had
-		// passed on it. This is the same unclosed race the artist row lock above
-		// already documents, from the other side: the writers take no lock on the
-		// artist, so nothing here can make them wait, and closing it means giving
-		// FollowService.Follow, CreateBookmark and AddTagToEntity a SHARE lock on
-		// the entity. What bounds it is that the window spans only the statements
-		// between this check and the sweep's deletes, and only opens at all on an
-		// artist that nobody had engaged with a moment earlier.
-		if !actor.IsAdmin {
-			engagedTables, err := tablesWithOtherUsersEngagement(
-				tx, entityTypeArtist, artistID, actor.UserID)
-			if err != nil {
-				return err
-			}
-			if len(engagedTables) > 0 {
-				// The tables go to the log, not to the caller: the operator needs to
-				// know which reference refused the delete, and the caller only needs
-				// to know to ask an admin.
-				slog.Default().Info("artist delete refused: not inert for a non-admin",
-					"artist_id", artistID,
-					"user_id", actor.UserID,
-					"engaged_tables", engagedTables,
-				)
-				return apperrors.ErrArtistHasOtherUsersEngagement(artistID)
-			}
-		}
-
 		if err := sweepEntityRefsForDelete(tx, entityTypeArtist, artistID); err != nil {
 			return err
 		}

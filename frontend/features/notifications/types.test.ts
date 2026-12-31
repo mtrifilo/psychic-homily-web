@@ -221,8 +221,7 @@ describe('normalizeNotificationDeepLinks', () => {
   // links with www and the site is served without it.
   const SITE = 'https://www.psychichomily.com'
 
-  // A link that keeps its origin is a full page load when clicked, which
-  // cancels the mark-read POST fired from the same click.
+  // A link that keeps its origin is a full page load when clicked.
   it.each([
     ['comment_url', '/venues/v#comment-3'],
     ['request_url', '/requests/4'],

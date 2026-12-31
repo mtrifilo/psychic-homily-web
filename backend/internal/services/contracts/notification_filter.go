@@ -78,7 +78,7 @@ type NotificationFilterResponse struct {
 // Every *_url field on this struct and on AlertShowItem is a root-relative path
 // to a page of this site ("/shows/x"), never an absolute address. The site
 // answers at more than one origin, and a link to another one is a full page
-// load, which cancels the mark-read request the same click sends.
+// load instead of a move inside the app.
 //
 // Enriched fields are JSON-omitempty so legacy clients receiving show-filter
 // rows see the same shape as before.

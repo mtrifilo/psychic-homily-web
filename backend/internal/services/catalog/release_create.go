@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lib/pq"
 	"gorm.io/gorm"
 
 	apperrors "psychic-homily-backend/internal/errors"
@@ -32,22 +33,7 @@ import (
 // are seen — a deliberate change from the pre-refactor CreateRelease (which checked on
 // the base DB), matching the FindOrCreateArtistTx funnel.
 func createReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, source string, apply func(*catalogm.Release)) (*catalogm.Release, error) {
-	releaseType := catalogm.ReleaseType(req.ReleaseType)
-	if releaseType == "" {
-		releaseType = catalogm.ReleaseTypeLP
-	}
-
-	slug := uniqueReleaseSlugTx(tx, req.Title)
-	release := &catalogm.Release{
-		Title:       req.Title,
-		Slug:        &slug,
-		ReleaseType: releaseType,
-		ReleaseYear: req.ReleaseYear,
-		ReleaseDate: req.ReleaseDate,
-		CoverArtURL: req.CoverArtURL,
-		Description: req.Description,
-		DataSource:  &source,
-	}
+	release := newRelease(req, uniqueReleaseSlugTx(tx, req.Title), source)
 	if apply != nil {
 		apply(release)
 	}
@@ -62,18 +48,8 @@ func createReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, source st
 	// because artist_releases is keyed on (artist_id, release_id, role): one
 	// artist credited in two roles must still be one accrual.
 	creditedArtistIDs := make([]uint, 0, len(req.Artists))
-	for i, artistEntry := range req.Artists {
-		role := artistEntry.Role
-		if role == "" {
-			role = string(catalogm.ArtistReleaseRoleMain)
-		}
-		ar := &catalogm.ArtistRelease{
-			ArtistID:  artistEntry.ArtistID,
-			ReleaseID: release.ID,
-			Role:      catalogm.ArtistReleaseRole(role),
-			Position:  i,
-		}
-		if err := tx.Create(ar).Error; err != nil {
+	for _, ar := range newReleaseCredits(release.ID, req.Artists) {
+		if err := tx.Create(&ar).Error; err != nil {
 			return nil, fmt.Errorf("failed to create artist-release link: %w", err)
 		}
 		creditedArtistIDs = append(creditedArtistIDs, ar.ArtistID)
@@ -124,6 +100,38 @@ func createReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, source st
 	return release, nil
 }
 
+// newRelease is the row for a request, not yet inserted.
+func newRelease(req *contracts.CreateReleaseRequest, slug, source string) *catalogm.Release {
+	releaseType := catalogm.ReleaseType(req.ReleaseType)
+	if releaseType == "" {
+		releaseType = catalogm.ReleaseTypeLP
+	}
+	return &catalogm.Release{
+		Title:       req.Title,
+		Slug:        &slug,
+		ReleaseType: releaseType,
+		ReleaseYear: req.ReleaseYear,
+		ReleaseDate: req.ReleaseDate,
+		CoverArtURL: req.CoverArtURL,
+		Description: req.Description,
+		DataSource:  &source,
+	}
+}
+
+// newReleaseCredits are the credits of a release in the order of the request, not
+// yet inserted.
+func newReleaseCredits(releaseID uint, artists []contracts.CreateReleaseArtistEntry) []catalogm.ArtistRelease {
+	credits := make([]catalogm.ArtistRelease, 0, len(artists))
+	for i, entry := range artists {
+		role := catalogm.ArtistReleaseRole(entry.Role)
+		if role == "" {
+			role = catalogm.ArtistReleaseRoleMain
+		}
+		credits = append(credits, catalogm.ArtistRelease{ArtistID: entry.ArtistID, ReleaseID: releaseID, Role: role, Position: i})
+	}
+	return credits
+}
+
 // uniqueReleaseSlugTx generates a slug unique among releases, scoped to tx.
 func uniqueReleaseSlugTx(tx *gorm.DB, title string) string {
 	base := utils.GenerateArtistSlug(title)
@@ -132,6 +140,30 @@ func uniqueReleaseSlugTx(tx *gorm.DB, title string) string {
 		tx.Model(&catalogm.Release{}).Where("slug = ?", candidate).Count(&count)
 		return count > 0
 	})
+}
+
+// uniqueReleaseSlugsTx generates a slug for each title as uniqueReleaseSlugTx does,
+// different from each other too, with one statement for all of them. The caller
+// keeps other writers from releases until it has inserted them.
+func uniqueReleaseSlugsTx(tx *gorm.DB, titles []string) ([]string, error) {
+	slugs := make([]string, len(titles))
+	for i, title := range titles {
+		slugs[i] = utils.GenerateArtistSlug(title)
+	}
+	var stored []string
+	if err := tx.Raw(`SELECT slug FROM releases WHERE slug = ANY(?) OR regexp_replace(slug, '-[0-9]+$', '') = ANY(?)`,
+		pq.Array(slugs), pq.Array(slugs)).Scan(&stored).Error; err != nil {
+		return nil, fmt.Errorf("reading the slugs of releases: %w", err)
+	}
+	taken := make(map[string]bool, len(stored)+len(slugs))
+	for _, slug := range stored {
+		taken[slug] = true
+	}
+	for i, slug := range slugs {
+		slugs[i] = utils.GenerateUniqueSlug(slug, func(candidate string) bool { return taken[candidate] })
+		taken[slugs[i]] = true
+	}
+	return slugs, nil
 }
 
 // FindOrCreateReleaseByReleaseGroupMBID is the exact, artist-anchored release dedup

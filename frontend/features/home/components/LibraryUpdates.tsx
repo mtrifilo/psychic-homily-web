@@ -80,8 +80,7 @@ function LibraryUpdatesSection({
  * One update. The whole row is the link; tapping an unread row marks THAT
  * notification read and navigates in the same click, unless the line opens
  * the inbox at that notification (`copy.marksRead`). The href is same-origin
- * relative, so the navigation stays client-side and the mark-read request is
- * not cancelled by a full page load.
+ * relative, so the navigation stays client-side.
  */
 export function LibraryUpdateRow({ update }: { update: LibraryUpdate }) {
   const markRead = useMarkNotificationsRead()

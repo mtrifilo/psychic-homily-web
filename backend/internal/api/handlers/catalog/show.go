@@ -605,7 +605,7 @@ type UpdateShowRequest struct {
 // UpdateShowResponseBody represents the HTTP response body for updating a show
 type UpdateShowResponseBody struct {
 	contracts.ShowResponse
-	OrphanedArtists []contracts.OrphanedArtist `json:"orphaned_artists,omitempty" doc:"Artists that became orphaned (0 shows) after this update"`
+	OrphanedArtists []contracts.OrphanedArtist `json:"orphaned_artists,omitempty" doc:"Artists this update left without a show and that the caller may delete"`
 }
 
 // UpdateShowResponse represents the HTTP response for updating a show
@@ -1362,7 +1362,8 @@ func (h *ShowHandler) UpdateShowHandler(ctx context.Context, req *UpdateShowRequ
 	)
 
 	// Update show using service with relations support (pass admin status for venue verification)
-	show, orphanedArtists, err := h.showService.UpdateShowWithRelations(uint(showID), serviceUpdates, serviceVenues, serviceArtists, isAdmin)
+	show, orphanedArtists, err := h.showService.UpdateShowWithRelations(uint(showID), serviceUpdates, serviceVenues, serviceArtists,
+		contracts.EntityDeleteActor{UserID: user.ID, IsAdmin: isAdmin})
 	if nameErr, ok := apperrors.AsShowArtistOrTitleRequired(err); ok {
 		return nil, shared.ShowArtistOrTitleHTTPError(nameErr)
 	}

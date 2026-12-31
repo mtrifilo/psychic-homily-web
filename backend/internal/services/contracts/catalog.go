@@ -606,7 +606,8 @@ type ShowSearchResult struct {
 	EventDate     time.Time `json:"event_date"`
 }
 
-// OrphanedArtist represents an artist with no remaining show associations.
+// OrphanedArtist is an artist a show edit left without a show and the editor may
+// delete.
 type OrphanedArtist struct {
 	ID   uint   `json:"id"`
 	Name string `json:"name"`
@@ -2898,7 +2899,7 @@ type ShowServiceInterface interface {
 	GetShows(filters map[string]interface{}, page ShowsQuery) ([]*ShowResponse, int64, error)
 	GetUserSubmissions(userID uint, limit, offset int) ([]ShowResponse, int, error)
 	UpdateShow(showID uint, req *UpdateShowRequest) (*ShowResponse, error)
-	UpdateShowWithRelations(showID uint, req *UpdateShowRequest, venues []CreateShowVenue, artists []CreateShowArtist, isAdmin bool) (*ShowResponse, []OrphanedArtist, error)
+	UpdateShowWithRelations(showID uint, req *UpdateShowRequest, venues []CreateShowVenue, artists []CreateShowArtist, editor EntityDeleteActor) (*ShowResponse, []OrphanedArtist, error)
 	// GetUpcomingShows returns one page of upcoming shows plus a next-page
 	// cursor and the filter-aware total matching set size (ignores cursor —
 	// total is always the full matching upcoming catalog for these filters).
@@ -3194,8 +3195,10 @@ type EntityDeleteActor struct {
 	// stranger's, so the delete fails rather than running with a widened
 	// definition of "inert".
 	UserID uint
-	// IsAdmin lifts the inertness gate entirely, matching the five admin-only
-	// delete paths.
+	// IsAdmin lets the caller delete an artist other people have engaged with. It
+	// lifts no other refusal of a delete. UpdateShowWithRelations, which takes this
+	// type as the show's editor, also reads it to verify new venues and to choose
+	// the identity check.
 	IsAdmin bool
 }
 
@@ -3221,9 +3224,9 @@ type ArtistServiceInterface interface {
 	GetArtistListing() ([]ArtistListingEntry, error)
 	UpdateArtist(artistID uint, req *UpdateArtistRequest) (*ArtistDetailResponse, error)
 	// DeleteArtist removes an artist and the polymorphic references that would
-	// otherwise be stranded. actor decides how much it may destroy: an admin
-	// deletes outright, a non-admin only when no other user has engaged with the
-	// artist. See the implementation for the inertness rule.
+	// otherwise be stranded. It refuses everyone while the artist has shows,
+	// releases, labels, festival slots, radio plays, band memberships or something
+	// a person recorded, and a non-admin also when another user has engaged with it.
 	DeleteArtist(artistID uint, actor EntityDeleteActor) error
 	SearchArtists(query string) ([]*ArtistDetailResponse, error)
 	GetShowsForArtist(artistID uint, timezone string, query ArtistShowsQuery) ([]*ArtistShowResponse, int64, error)

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, fireEvent, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -125,6 +126,31 @@ describe('VenueInput ARIA combobox attributes', () => {
     expect(input).toHaveAttribute('aria-expanded', 'true')
   })
 
+  it('keeps its suggestions open when the box is left and entered again', () => {
+    mockSearchData = { venues: [{ id: 1, name: 'The Rebel Lounge', slug: 'the-rebel-lounge' }] }
+    vi.useFakeTimers()
+    try {
+      renderWithProviders(<TestVenueInput />)
+      const input = screen.getByPlaceholderText('Enter venue name')
+      fireEvent.change(input, { target: { value: 'The' } })
+      fireEvent.blur(input)
+      fireEvent.focus(input)
+      fireEvent.change(input, { target: { value: 'The R' } })
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(screen.getByRole('option', { name: /The Rebel/ })).toBeInTheDocument()
+
+      fireEvent.blur(input)
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(screen.queryByRole('option')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   // The blur confirm delay used to be an untracked `setTimeout`, so it still
   // fired ~150ms after unmount and called `setState` into a torn-down React
   // DOM. Under vitest that lands after jsdom teardown and throws
@@ -198,6 +224,79 @@ describe('VenueInput blur confirm', () => {
     })
 
     expect(onVenueSelect).toHaveBeenCalledWith(null)
+  })
+
+  it('settles a name typed over a picked venue', async () => {
+    mockSearchData = {
+      venues: [
+        { id: 42, name: 'Hall Ohne Zone', slug: 'hall-ohne-zone' },
+        { id: 43, name: 'Hall Two', slug: 'hall-two' },
+      ],
+    }
+    const onVenueSelect = vi.fn()
+    const user = userEvent.setup()
+    renderWithProviders(<SeededVenueInput onVenueSelect={onVenueSelect} />)
+
+    const input = screen.getByPlaceholderText('Enter venue name')
+    await user.type(input, ' ')
+    fireEvent.mouseDown(screen.getByRole('option', { name: /Hall Ohne Zone/ }))
+    await user.clear(input)
+    await user.type(input, 'hall two')
+    await user.tab()
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+
+    expect(onVenueSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 43 }))
+  })
+
+  describe('two venues that share a name', () => {
+    const berlin = { id: 42, name: 'The Crescent', slug: 'the-crescent-berlin', city: 'Berlin' }
+    const york = { id: 43, name: 'The Crescent', slug: 'the-crescent-york', city: 'York' }
+
+    // Holds the selection as the show form does: dropped as soon as it types.
+    function VenueForm({ opened }: { opened?: number }) {
+      const [id, setId] = useState(opened)
+      const form = useForm({ defaultValues: { venue: 'The Crescent' } })
+      return (
+        <>
+          <form.Field name="venue">
+            {field => (
+              <VenueInput field={field} selectedVenueId={id} onVenueSelect={venue => setId(venue?.id)} />
+            )}
+          </form.Field>
+          <output>{id ?? 'none'}</output>
+        </>
+      )
+    }
+
+    const editRestoreAndLeave = async () => {
+      const user = userEvent.setup()
+      await user.type(screen.getByPlaceholderText('Enter venue name'), 's{Backspace}')
+      expect(screen.getByRole('status')).toHaveTextContent('none')
+      await user.tab()
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 300))
+      })
+    }
+
+    beforeEach(() => {
+      mockSearchData = { venues: [berlin, york] }
+    })
+
+    it('keeps the picked one when its name is edited and restored', async () => {
+      renderWithProviders(<VenueForm />)
+      fireEvent.change(screen.getByPlaceholderText('Enter venue name'), { target: { value: 'The' } })
+      fireEvent.mouseDown(screen.getByRole('option', { name: /York/ }))
+      await editRestoreAndLeave()
+      expect(screen.getByRole('status')).toHaveTextContent('43')
+    })
+
+    it('keeps the one the form opened with', async () => {
+      renderWithProviders(<VenueForm opened={43} />)
+      await editRestoreAndLeave()
+      expect(screen.getByRole('status')).toHaveTextContent('43')
+    })
   })
 
   // The branch the early return sits directly on top of, and the only way a

@@ -577,14 +577,40 @@ describe('API Module', () => {
       }
     })
 
-    // Non-auth endpoint network failures propagate as-is without Sentry capture.
-    it('propagates fetch network errors on non-auth endpoints', async () => {
+    it('propagates fetch network errors of reads without reporting them', async () => {
       const networkError = new TypeError('fetch failed')
       vi.mocked(fetch).mockRejectedValueOnce(networkError)
 
       const { apiRequest } = await import('./api')
 
       await expect(apiRequest('/shows')).rejects.toThrow('fetch failed')
+      expect(Sentry.captureException).not.toHaveBeenCalled()
+    })
+
+    it('reports a save that got no answer, and rethrows its error', async () => {
+      const networkError = new TypeError('Load failed')
+      vi.mocked(fetch).mockRejectedValueOnce(networkError)
+      const { apiRequest, API_BASE_URL } = await import('./api')
+
+      await expect(
+        apiRequest(`${API_BASE_URL}/shows/12/report?x=1`, { method: 'POST' })
+      ).rejects.toBe(networkError)
+      expect(Sentry.captureException).toHaveBeenCalledExactlyOnceWith(
+        networkError,
+        expect.objectContaining({
+          fingerprint: expect.arrayContaining(['POST', '/shows/:id/report']),
+        })
+      )
+    })
+
+    it('does not report a save its caller aborted', async () => {
+      const abort = new DOMException('Aborted', 'AbortError')
+      vi.mocked(fetch).mockRejectedValueOnce(abort)
+      const { apiRequest } = await import('./api')
+
+      await expect(
+        apiRequest('/shows/12/report', { method: 'POST' })
+      ).rejects.toBe(abort)
       expect(Sentry.captureException).not.toHaveBeenCalled()
     })
 

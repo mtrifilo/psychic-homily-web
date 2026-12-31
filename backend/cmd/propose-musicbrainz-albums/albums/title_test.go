@@ -1,4 +1,4 @@
-package main
+package albums
 
 import (
 	"strings"
@@ -26,15 +26,15 @@ func TestNearTitle(t *testing.T) {
 }
 
 func TestWholeTitle(t *testing.T) {
-	assert.Equal(t, wholeTitle("Dream Griever"), wholeTitle("DreamGriever EP"))
-	assert.Equal(t, wholeTitle("Southern Air (B-Sides)"), wholeTitle("Southern Air (b\u2010sides)"))
-	assert.NotEqual(t, wholeTitle("Southern Air"), wholeTitle("Southern Air (Deluxe)"))
+	assert.Equal(t, WholeTitle("Dream Griever"), WholeTitle("DreamGriever EP"))
+	assert.Equal(t, WholeTitle("Southern Air (B-Sides)"), WholeTitle("Southern Air (b\u2010sides)"))
+	assert.NotEqual(t, WholeTitle("Southern Air"), WholeTitle("Southern Air (Deluxe)"))
 }
 
 func TestShareTitle(t *testing.T) {
-	assert.True(t, shareTitle("Songs, Volume 2", "Songs (Vol. 2)"))
-	assert.True(t, shareTitle("Songs", "Songs (Deluxe)"))
-	assert.False(t, shareTitle("Songs (Vol. 1)", "Songs, Volume 2"))
+	assert.True(t, shareKey(TitleKeys("Songs, Volume 2"), TitleKeys("Songs (Vol. 2)")))
+	assert.True(t, shareKey(TitleKeys("Songs"), TitleKeys("Songs (Deluxe)")))
+	assert.False(t, shareKey(TitleKeys("Songs (Vol. 1)"), TitleKeys("Songs, Volume 2")))
 }
 
 func TestOfAct(t *testing.T) {

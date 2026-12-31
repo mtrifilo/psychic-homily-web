@@ -22,7 +22,7 @@ var today = time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
 // catalog is our side and theirs. An artist's MusicBrainz id is its name in lower
 // case unless a test says otherwise.
 type catalog struct {
-	ours      ours
+	ours      albums.Ours
 	found     mbdump.FoundAlbums
 	theirs    mbdump.AlbumCredits
 	pressings map[string][]*mbdump.Pressing
@@ -34,17 +34,17 @@ func newCatalog() *catalog {
 		excluded: exclusions{artists: mbtool.Exclusions{Artists: map[uint][]string{}, Names: map[uint][]string{}}, releases: map[uint][]string{}}}
 }
 
-func (c *catalog) artist(id uint, name, mbid string) *ourArtist {
-	a := &ourArtist{ArtistID: id, Name: name, MBID: mbid}
-	c.ours.artists = append(c.ours.artists, a)
+func (c *catalog) artist(id uint, name, mbid string) *mbtool.OurArtist {
+	a := &mbtool.OurArtist{ArtistID: id, Name: name, MBID: mbid}
+	c.ours.Artists = append(c.ours.Artists, a)
 	if mbid != "" {
 		c.theirs.Artists[mbid] = mbid
 	}
 	return a
 }
 
-func (c *catalog) release(id uint, title, releaseGroup string, by ...*ourArtist) {
-	c.ours.releases = append(c.ours.releases, &ourRelease{Release: albums.Release{ReleaseID: id, Title: title, ReleaseGroupID: releaseGroup}, artists: by})
+func (c *catalog) release(id uint, title, releaseGroup string, by ...*mbtool.OurArtist) {
+	c.ours.Releases = append(c.ours.Releases, &albums.OurRelease{Release: albums.Release{ReleaseID: id, Title: title, ReleaseGroupID: releaseGroup}, By: by})
 }
 
 func pressing(status, date string, labels ...mbdump.PressingLabel) *mbdump.Pressing {
@@ -75,7 +75,7 @@ func official(date string) []*mbdump.Pressing { return []*mbdump.Pressing{pressi
 func (c *catalog) decide(t *testing.T) albums.Report {
 	t.Helper()
 	r := albums.Report{GeneratedAt: today, NewFromYear: 2026}
-	d := newDecider(&r, c.ours, newOurLabels(c.ours.labels), &c.found, &c.theirs, c.excluded)
+	d := newDecider(&r, c.ours, newOurLabels(c.ours.Labels), &c.found, &c.theirs, c.excluded)
 	require.NoError(t, d.decide(d.choose(c.found.Albums, &c.theirs), func(id string) ([]*mbdump.Pressing, error) { return c.pressings[id], nil }))
 	count(&r)
 	left := 0
@@ -183,112 +183,112 @@ func TestDecide_LeavesOut(t *testing.T) {
 
 func TestDecide_HoldsBack(t *testing.T) {
 	for name, tc := range map[string]struct {
-		set  func(c *catalog, sun *ourArtist)
+		set  func(c *catalog, sun *mbtool.OurArtist)
 		want string
 	}{
-		"one we have without an id": {func(c *catalog, sun *ourArtist) {
+		"one we have without an id": {func(c *catalog, sun *mbtool.OurArtist) {
 			c.release(10, "Gnosis (Deluxe)", "", sun)
 			c.album("Gnosis EP", official("2026"), "Sun")
 		}, "Gnosis EP: 1 main [possible_match]"},
-		"one we have with an id that the download lacks": {func(c *catalog, sun *ourArtist) {
+		"one we have with an id that the download lacks": {func(c *catalog, sun *mbtool.OurArtist) {
 			c.release(10, "Gnosis", "deleted", sun)
 			c.album("Gnosis", official("2026"), "Sun")
 		}, "Gnosis: 1 main [possible_match]"},
-		"one we have by a second entry of the artist": {func(c *catalog, _ *ourArtist) {
+		"one we have by a second entry of the artist": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.release(10, "Gnosis", "", c.artist(3, "SUN", ""))
 			c.album("Gnosis", official("2026"), "Sun")
 		}, "Gnosis: 1 main [possible_match]"},
-		"one we have by a second entry with other marks in the name": {func(c *catalog, _ *ourArtist) {
+		"one we have by a second entry with other marks in the name": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.release(10, "Gnosis", "", c.artist(3, "S\u00fan!", ""))
 			c.album("Gnosis", official("2026"), "Sun")
 		}, "Gnosis: 1 main [possible_match]"},
-		"one excluded for the artist, by its merged id": {func(c *catalog, _ *ourArtist) {
+		"one excluded for the artist, by its merged id": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.theirs.Albums["old"] = c.album("Gnosis", official("2026"), "Sun")
 			c.excluded.albums = mbtool.AlbumExclusions{{ArtistID: 1, ReleaseGroupID: "old"}, {ArtistID: 1, ReleaseGroupID: "gone"}}
 		}, "Gnosis: 1 main [album_excluded_for_the_artist]"},
-		"one we have by a joint entry": {func(c *catalog, _ *ourArtist) {
+		"one we have by a joint entry": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.release(10, "Gnosis", "", c.artist(3, "Sun and Stranger", ""))
 			c.album("Gnosis", official("2026"), "Sun", " & ", "Stranger")
 		}, "Gnosis: 1 main [possible_match]"},
-		"one we have by nobody": {func(c *catalog, _ *ourArtist) {
+		"one we have by nobody": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.release(10, "Gnosis", "")
 			c.release(11, "Gnosis II", "")
 			c.album("Gnosis", official("2026"), "Sun")
 		}, "Gnosis: 1 main [possible_match]"},
-		"one we have under another id": {func(c *catalog, sun *ourArtist) {
+		"one we have under another id": {func(c *catalog, sun *mbtool.OurArtist) {
 			c.release(10, "Gnosis!", "sisong", sun)
 			c.theirs.Albums["sisong"] = &mbdump.AlbumCredit{MBID: "sisong"}
 			c.album("Gnosis", official("2026"), "Sun")
-			c.ours.releases[0].Type = "lp"
+			c.ours.Releases[0].Type = "lp"
 		}, "Gnosis: 1 main [same_title_and_type_here]"},
-		"one whose guest is ours and whose main artist is in doubt": {func(c *catalog, _ *ourArtist) {
+		"one whose guest is ours and whose main artist is in doubt": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.artist(3, "Moon", "")
 			c.album("Gnosis", official("2026"), "Moon", " feat. ", "Sun")
 		}, "Gnosis: 1 featured [our_artist_has_no_id]"},
-		"one by an artist whose excluded entry is gone": {func(c *catalog, _ *ourArtist) {
+		"one by an artist whose excluded entry is gone": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.artist(3, "Moon", "moon")
 			c.excluded.artists.Artists[9], c.excluded.artists.Names[9] = []string{"wrong act"}, []string{"M.O.O.N."}
 			c.album("Gnosis", official("2026"), "Sun", " & ", "Moon")
 		}, "Gnosis: 1 main [artist_excluded]"},
-		"an old one with an earlier promotion": {func(c *catalog, _ *ourArtist) {
+		"an old one with an earlier promotion": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.album("Gnosis", []*mbdump.Pressing{pressing("Official", "2001"), pressing("Promotion", "2000")}, "Sun")
 		}, "Gnosis: 1 main [may_be_older_than_its_date]"},
-		"one named after the act": {func(c *catalog, sun *ourArtist) {
+		"one named after the act": {func(c *catalog, sun *mbtool.OurArtist) {
 			c.release(10, "Self-Titled", "", sun)
 			c.album("Sun", official("2026"), "Sun")
 		}, "Sun: 1 main [possible_match]"},
-		"one named after an act with a The": {func(c *catalog, _ *ourArtist) {
+		"one named after an act with a The": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.release(10, "S/T", "", c.artist(3, "The Cowboy", "the cowboy"))
 			c.album("The Cowboy", official("2026"), "The Cowboy")
 		}, "The Cowboy: 3 main [possible_match]"},
-		"one on an excluded release": {func(c *catalog, sun *ourArtist) {
+		"one on an excluded release": {func(c *catalog, sun *mbtool.OurArtist) {
 			c.excluded.releases[10] = []string{"wrong match"}
 			c.release(10, "Gnosis", "gnosis", sun)
 			c.album("Gnosis", official("2026"), "Sun")
 		}, "Gnosis: 1 main [here_on_an_excluded_release]"},
-		"one with another of ours who has no id": {func(c *catalog, _ *ourArtist) {
+		"one with another of ours who has no id": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.artist(3, "Moon", "")
 			c.album("Gnosis", official("2026"), "Sun", " & ", "Moon")
 		}, "Gnosis: 1 main [our_artist_has_no_id]"},
-		"one with another of ours who is excluded": {func(c *catalog, _ *ourArtist) {
+		"one with another of ours who is excluded": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.artist(3, "Luna", "moon")
 			c.excluded.artists.Artists[3] = []string{"wrong act"}
 			c.album("Gnosis", official("2026"), "Sun", " & ", "Moon")
 		}, "Gnosis: 1 main [artist_excluded]"},
-		"one with two of ours who share an id": {func(c *catalog, _ *ourArtist) {
+		"one with two of ours who share an id": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.artist(3, "Moon", "moon")
 			c.artist(4, "Luna", "moon")
 			c.album("Gnosis", official("2026"), "Sun", " & ", "Moon")
 		}, "Gnosis: 1 main [id_on_several_artists]"},
-		"one with another of ours whose id is unknown": {func(c *catalog, _ *ourArtist) {
+		"one with another of ours whose id is unknown": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.artist(3, "Moon", "gone")
 			delete(c.theirs.Artists, "gone")
 			c.album("Gnosis", official("2026"), "Sun", " & ", "Moon")
 		}, "Gnosis: 1 main [artist_id_not_in_download]"},
-		"one whose artist another entry of ours is named like": {func(c *catalog, _ *ourArtist) {
+		"one whose artist another entry of ours is named like": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.artist(3, "Sol", "sonne")
 			c.artist(4, "Sonne", "")
 			c.album("Gnosis", official("2026"), "Sonne")
 		}, "Gnosis: 3 main [another_artist_has_the_name]"},
-		"one where ours is a guest": {func(c *catalog, _ *ourArtist) {
+		"one where ours is a guest": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.album("Gnosis", official("2026"), "Stranger", " feat. ", "Sun")
 		}, "Gnosis: 1 featured [our_artists_are_only_guests]"},
-		"one that was cancelled": {func(c *catalog, _ *ourArtist) {
+		"one that was cancelled": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.album("Gnosis", []*mbdump.Pressing{pressing("Cancelled", "2026"), pressing("Bootleg", "2020")}, "Sun")
 		}, "Gnosis: 1 main [no_official_pressing]"},
-		"a new one with a pressing without a date": {func(c *catalog, _ *ourArtist) {
+		"a new one with a pressing without a date": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.album("Gnosis", append(official("2026-03-01"), official("")...), "Sun")
 		}, "Gnosis: 1 main [may_be_older_than_its_date]"},
-		"a new one with an older promotional pressing": {func(c *catalog, _ *ourArtist) {
+		"a new one with an older promotional pressing": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.album("Gnosis", append(official("2026-03-01"), pressing("Promotion", "2011")), "Sun")
 		}, "Gnosis: 1 main [may_be_older_than_its_date]"},
-		"an unclear word": {func(c *catalog, _ *ourArtist) {
+		"an unclear word": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.album("Gnosis", official("2026"), "Sun", " with ", "Stranger")
 		}, "Gnosis: 1 [unclear_joining_word]"},
-		"a word outside the rule": {func(c *catalog, _ *ourArtist) {
+		"a word outside the rule": {func(c *catalog, _ *mbtool.OurArtist) {
 			c.album("Gnosis", official("2026"), "Sun", "; ", "Stranger")
 		}, "Gnosis: 1 main [unconfirmed_joining_word]"},
-		"with every reason, the first first": {func(c *catalog, sun *ourArtist) {
+		"with every reason, the first first": {func(c *catalog, sun *mbtool.OurArtist) {
 			c.release(10, "Gnosis", "", sun)
 			c.album("Gnosis", []*mbdump.Pressing{pressing("", "2026")}, "Sun", " with ", "Stranger")
 		}, "Gnosis: 1 [possible_match no_official_pressing unclear_joining_word]"},
@@ -347,7 +347,7 @@ func TestDecide_KeepsNamesApartThatDifferByPunctuation(t *testing.T) {
 	c.release(20, "Twice", "", band)
 	c.release(21, "Again", "the band's", band)
 	c.theirs.Albums["the band's"] = &mbdump.AlbumCredit{MBID: "the band's"}
-	c.ours.releases[1].Type = "lp"
+	c.ours.Releases[1].Type = "lp"
 	c.album("Again", official("2026"), "S.P.Y")
 	r := c.decide(t)
 	assert.Equal(t, []string{"Alone: 1 main"}, lines(r.Proposed))
@@ -377,7 +377,7 @@ func TestDecide_HoldsBackAllOfOneTitleAndType(t *testing.T) {
 	sun := c.artist(1, "Sun", "sun")
 	c.release(10, "Gnosis", "first", sun)
 	c.theirs.Albums["first"] = &mbdump.AlbumCredit{MBID: "first"}
-	c.ours.releases[0].Type, c.ours.releases[0].Year = "lp", testutil.Ptr(1999)
+	c.ours.Releases[0].Type, c.ours.Releases[0].Year = "lp", testutil.Ptr(1999)
 	c.album("Gnosis", official("2020"), "Sun")
 	c.album("The Gnosis", nil, "Sun")
 	c.pressings["the gnosis"] = []*mbdump.Pressing{pressing("Official", "")}
@@ -397,7 +397,7 @@ func TestDecide_SeesOneTitleWithAndWithoutBrackets(t *testing.T) {
 	sun := c.artist(1, "Sun", "sun")
 	c.release(10, "Gnosis (Volume 2)", "first", sun)
 	c.theirs.Albums["first"] = &mbdump.AlbumCredit{MBID: "first"}
-	c.ours.releases[0].Type = "lp"
+	c.ours.Releases[0].Type = "lp"
 	c.album("Gnosis, Vol. II", official("2020"), "Sun")
 	c.album("Demo 2020", official("2020"), "Sun")
 	c.album("Demo (2020)", official("2020"), "Sun")
@@ -459,7 +459,7 @@ func TestDecide_CountsTheAlbumsOfALabel(t *testing.T) {
 	c := newCatalog()
 	sun := c.artist(1, "Sun", "sun")
 	c.artist(2, "Moon", "")
-	c.ours.labels = []albums.OurLabel{{LabelID: 7, Name: "Sacred"}, {LabelID: 8, Name: "Nowhere"}}
+	c.ours.Labels = []albums.OurLabel{{LabelID: 7, Name: "Sacred"}, {LabelID: 8, Name: "Nowhere"}}
 	c.found.Labels = []mbdump.Label{{MBID: "sacred", Name: "Sacred", Type: "Imprint"}}
 	on := func(date string) []*mbdump.Pressing {
 		return []*mbdump.Pressing{pressing("Official", date, mbdump.PressingLabel{MBID: "sacred", Name: "Sacred"})}
@@ -477,15 +477,15 @@ func TestDecide_CountsTheAlbumsOfALabel(t *testing.T) {
 	c.album("Bootleg", []*mbdump.Pressing{pressing("Bootleg", "2026", mbdump.PressingLabel{MBID: "sacred", Name: "Sacred"})}, "Stranger")
 	r := c.decide(t)
 
-	assert.Equal(t, []albums.LabelRow{{LabelMatch: albums.LabelMatch{OurLabel: c.ours.labels[0], MBID: "sacred", Name: "Sacred", Likeness: albums.SameName}, Type: "Imprint",
+	assert.Equal(t, []albums.LabelRow{{LabelMatch: albums.LabelMatch{OurLabel: c.ours.Labels[0], MBID: "sacred", Name: "Sacred", Likeness: albums.SameName}, Type: "Imprint",
 		New: 5, NewHere: 1, NewByStrangers: 1, NewByDoubted: 1, NewByNobody: 1, Proposed: map[albums.Era]int{albums.New: 1, albums.Older: 1}}}, r.Labels)
 	assert.Equal(t, []albums.OurLabel{{LabelID: 8, Name: "Nowhere"}}, r.LabelsUnmatched)
 	c.album("Unclear", on("2026"), "Sun", " with ", "Stranger")
 	assert.Equal(t, 1, c.decide(t).Labels[0].NewHeld)
 	require.Len(t, r.ByStrangers, 1)
 	assert.Equal(t, []string{"Debut", "a pressing of status Promotion is dated 2025"}, []string{r.ByStrangers[0].Title, r.ByStrangers[0].DateDoubt})
-	assert.Equal(t, []albums.LabelCount{{OurLabel: c.ours.labels[0], Albums: map[albums.Era]int{albums.New: 1, albums.Older: 1}}}, r.Counts.ByLabel)
-	assert.Equal(t, &c.ours.labels[0], r.Proposed[0].Label.Proposed)
+	assert.Equal(t, []albums.LabelCount{{OurLabel: c.ours.Labels[0], Albums: map[albums.Era]int{albums.New: 1, albums.Older: 1}}}, r.Counts.ByLabel)
+	assert.Equal(t, &c.ours.Labels[0], r.Proposed[0].Label.Proposed)
 }
 
 func TestDecide_CountsExclusionsThatNameNothingHere(t *testing.T) {
@@ -538,7 +538,7 @@ func TestDecide_MarksAnArtistOfAnotherNameThanMusicBrainzHas(t *testing.T) {
 func TestCount(t *testing.T) {
 	show, year := today.AddDate(0, 0, 5), 2026
 	by := func(id uint, shows bool) albums.Artist {
-		a := albums.Artist{OurArtist: ourArtist{ArtistID: id}}
+		a := albums.Artist{OurArtist: mbtool.OurArtist{ArtistID: id}}
 		if shows {
 			a.NextShow = &show
 		}
@@ -552,7 +552,7 @@ func TestCount(t *testing.T) {
 			{Era: albums.New, Type: "ep", Date: albums.Date{Precision: "year", ReleaseYear: &year}, NotAnnounceable: "back_catalogue", Artists: []albums.Artist{by(2, false)},
 				Label: albums.Label{State: albums.NoLabelOfOurs, WithoutPage: []string{"Other"}}, SameTitle: []albums.Release{{}}, SameTitleListed: []string{"x"}, DateDoubt: "why"},
 			{Era: albums.Undated, Type: "lp", Date: albums.Date{Precision: "none"}, NotAnnounceable: "undated", Label: albums.Label{State: albums.NoLabelOfOurs},
-				Artists: []albums.Artist{{OurArtist: ourArtist{ArtistID: 3}, NameDiffers: true}}},
+				Artists: []albums.Artist{{OurArtist: mbtool.OurArtist{ArtistID: 3}, NameDiffers: true}}},
 		},
 		Held: []albums.Album{
 			{Era: albums.New, Reasons: []albums.Reason{albums.NoOfficialPressing, albums.UnclearWord}, HeldWord: "with"},

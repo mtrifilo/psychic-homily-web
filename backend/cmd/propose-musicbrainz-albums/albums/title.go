@@ -1,4 +1,4 @@
-package main
+package albums
 
 import (
 	"regexp"
@@ -27,9 +27,9 @@ func titleWords(title string) []string {
 	return wordsOf(key, inBrackets.ReplaceAllString(key, " "))
 }
 
-// wholeTitle is a title in one word, brackets included: an edition with a note in
+// WholeTitle is a title in one word, brackets included: an edition with a note in
 // them has another one.
-func wholeTitle(title string) string {
+func WholeTitle(title string) string {
 	key := mbtool.NameKey(title)
 	return strings.Join(wordsOf(key, key), "")
 }
@@ -106,14 +106,14 @@ const (
 
 func sameTitle(a, b []string) bool { return strings.Join(a, "") == strings.Join(b, "") }
 
-// titleKeys are the texts of which two titles of one album share at least one: the
+// TitleKeys are the texts of which two titles of one album share at least one: the
 // title without its brackets, and with them, since a volume can stand in them.
-func titleKeys(title string) []string {
-	return slices.Compact([]string{strings.Join(titleWords(title), ""), wholeTitle(title)})
+func TitleKeys(title string) []string {
+	return slices.Compact([]string{strings.Join(titleWords(title), ""), WholeTitle(title)})
 }
 
-func shareTitle(a, b string) bool {
-	return slices.ContainsFunc(titleKeys(a), func(key string) bool { return slices.Contains(titleKeys(b), key) })
+func shareKey(a, b []string) bool {
+	return slices.ContainsFunc(a, func(key string) bool { return slices.Contains(b, key) })
 }
 
 // nearTitle reports whether two titles can name one album: they are the same, or

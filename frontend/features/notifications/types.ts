@@ -178,9 +178,9 @@ export function isCommentNotification(entry: NotificationLogEntry): boolean {
  * The backend sends paths. This keeps the links inside the app when it does
  * not: during a deploy, or after a rollback, the page can be newer than a
  * backend that still sent full addresses, whose origin need not be the page's.
- * A full page load would cancel the scoped mark-read POST fired from the same
- * click. It needs no `window`, so a server render and the hydrating client
- * agree.
+ * Such a link is a full page load: slow, and mark-read, sent by the same click,
+ * then depends on the browser finishing it after the page is gone. It needs no
+ * `window`, so a server render and the hydrating client agree.
  *
  * Only for those server-built links: a URL that may name another site must keep
  * its origin.

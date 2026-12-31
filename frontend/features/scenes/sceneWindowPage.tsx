@@ -1,12 +1,15 @@
 import { cache } from 'react'
 import type { Metadata } from 'next'
 import { JsonLd } from '@/components/seo/JsonLd'
+import { OG_SIZE } from '@/lib/og/brand'
 import { SITE_URL } from '@/lib/seo/siteMetadata'
 import { SceneWindowView } from './components/SceneWindowView'
 import { resolveShowTimezone } from '@/lib/utils/formatters'
 import { calendarDateInZone, plural, sceneTonightDate } from './sceneCalendar'
 import { fetchSceneWeekChain } from './sceneWindowApi'
 import { buildSceneWindowJsonLd } from './sceneWindowJsonLd'
+import { sceneDetailOgImages } from './sceneDetailShare'
+import { SCENE_WEEK_OG_ALT } from './sceneWeekOgLayout'
 import {
   NEXT_4_WEEKS_DAYS,
   NEXT_4_WEEKS_FETCH_WEEKS,
@@ -135,6 +138,10 @@ export const getSceneWindow = cache(
       city: first.city,
       state: first.state,
       timezone,
+      // Null too when no night of the weekend is left to list: the data cache can
+      // hand the first request after a rollover last week's payload, and that
+      // week's card must not go out under a link to this weekend.
+      isoWeek: window === 'this-weekend' && scoped.length > 0 ? first.iso_week : null,
       days,
       rendered,
       truncated,
@@ -179,21 +186,41 @@ export async function buildSceneWindowMetadata(
   // renders. `og:url` names the scene the payload loaded.
   const canonical = `${SITE_URL}${sceneWindowHref(slug, window)}`
 
+  // The weekend advertises the dated card of the week it sits in, so a new
+  // weekend is a new image URL (see `sceneDetailOgImages`).
+  //
+  // The week key is the payload's, never derived from a clock here. Between
+  // midnight and 6am on Monday the night boundary still says Sunday while the
+  // backend has rolled to the new week and the page lists the new weekend, so
+  // a key computed from "tonight" would name the week before the one shown.
+  //
+  // The alt is the card's own: the card counts the whole week and the
+  // description counts the weekend, so the description would misread it.
+  //
+  // A weekend that cannot name its week falls back to the site-wide image,
+  // because this `openGraph` object replaces the root layout's and its image.
+  // The four-week window advertises none: any one week's card would misdescribe
+  // it.
+  const weekendImages = data.isoWeek
+    ? sceneDetailOgImages(data.slug, data.isoWeek, SCENE_WEEK_OG_ALT)
+    : [{ url: '/og-image.jpg', width: OG_SIZE.width, height: OG_SIZE.height, alt: 'Psychic Homily' }]
+  const images = window === 'this-weekend' ? weekendImages : undefined
+
   return {
     title,
     description,
     alternates: { canonical },
-    // No `images`: the OG card family is keyed on a DATED permalink so a new
-    // period is a new image URL (unfurl caches key on the URL forever). A
-    // rolling window has no such key, so advertising a card here would pin
-    // whichever weekend a scraper saw first. Adding one means giving these
-    // windows dated permalinks, which is a separate decision.
     openGraph: {
       title,
       description,
+      // The rolling URL, unlike /week and /tonight: no dated page describes
+      // one weekend. An unfurler that caches per og:url can therefore hold an
+      // older weekend's preview even though the image URL has moved on.
       url: `${SITE_URL}${sceneWindowHref(data.slug, window)}`,
       type: 'website',
+      ...(images ? { images } : {}),
     },
+    // No `images`, so Next copies the openGraph descriptor across.
     twitter: { card: 'summary_large_image', title, description },
   }
 }

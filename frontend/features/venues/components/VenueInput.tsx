@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { type AnyFieldApi } from '@tanstack/react-form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -18,6 +18,8 @@ interface VenueInputProps {
   field: AnyFieldApi
   onVenueSelect?: (venue: Venue | null) => void
   onVenueNameChange?: (name: string) => void
+  /** The stored venue the form holds now, if any. */
+  selectedVenueId?: number
 }
 
 /**
@@ -29,10 +31,16 @@ export function VenueInput({
   field,
   onVenueSelect,
   onVenueNameChange,
+  selectedVenueId,
 }: VenueInputProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [searchValue, setSearchValue] = useState('')
   const justSelectedRef = useRef(false)
+  // Outlives the selection, which the form drops at the first typed character.
+  const lastVenueIdRef = useRef(selectedVenueId)
+  useEffect(() => {
+    if (selectedVenueId) lastVenueIdRef.current = selectedVenueId
+  }, [selectedVenueId])
 
   const { data: searchResults } = useVenueSearch({
     query: searchValue,
@@ -74,9 +82,13 @@ export function VenueInput({
     const value = field.state.value?.trim()
     if (value) {
       // Check for exact match and use proper casing
-      const exactMatch = filteredVenues.find(
+      const sameName = filteredVenues.filter(
         venue => venue.name.toLowerCase() === value.toLowerCase()
       )
+      // Venues in different cities can share a name. The one the form held
+      // comes first: taking another would move the show to its city and zone.
+      const exactMatch =
+        sameName.find(venue => venue.id === lastVenueIdRef.current) ?? sameName[0]
       if (exactMatch) {
         field.handleChange(exactMatch.name)
         onVenueSelect?.(exactMatch)
@@ -94,6 +106,8 @@ export function VenueInput({
     field.handleChange(value)
     setSearchValue(value)
     setIsOpen(value.length > 0)
+    // Typing after a pick is a new name, which leaving the box must settle.
+    justSelectedRef.current = false
     // Clear venue selection when typing
     onVenueSelect?.(null)
     // Notify parent of venue name change
@@ -102,7 +116,9 @@ export function VenueInput({
 
   // Delay closing so a click on a dropdown item registers first.
   // Timer must not outlive unmount, see useDismissTimer (PSY-1664).
-  const { schedule: handleBlur } = useDismissTimer(() => {
+  // `cancelBlur` runs on focus: a timer from the last visit would otherwise
+  // close the suggestions on somebody who came back and is typing.
+  const { schedule: handleBlur, cancel: cancelBlur } = useDismissTimer(() => {
     // Skip handleConfirm if a venue was just selected from dropdown —
     // otherwise handleConfirm may call onVenueSelect(null) and wipe city/state
     if (justSelectedRef.current) {
@@ -146,6 +162,7 @@ export function VenueInput({
           id={field.name}
           name={field.name}
           value={field.state.value}
+          onFocus={cancelBlur}
           onBlur={handleBlur}
           onChange={handleInputChange}
           onKeyDown={handleKeyDown}

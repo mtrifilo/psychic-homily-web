@@ -126,6 +126,10 @@ type ApplyRun[C any, P Plan[C]] struct {
 	Print func(out *bytes.Buffer, p P)
 	// Preview prints the plan and what else a dry run says about it.
 	Preview func(out *bytes.Buffer, tx *gorm.DB, p P) error
+	// Prepare, when set, fills in what only a confirmed run has, such as the ids of
+	// new rows. It runs after the digest was compared and before the record is
+	// written.
+	Prepare func(tx *gorm.DB, p P) (P, error)
 }
 
 // QuietSession gives a handle that logs nothing. The configured logger prints a
@@ -205,6 +209,11 @@ func (a ApplyRun[C, P]) confirm(database *gorm.DB, opts ApplyOptions, out *bytes
 		}
 		if len(p.PlanChanges()) == 0 {
 			return errors.New("the plan changes nothing")
+		}
+		if a.Prepare != nil {
+			if p, err = a.Prepare(tx, p); err != nil {
+				return err
+			}
 		}
 		if file, err = os.OpenFile(opts.RecordPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
 			return fmt.Errorf("record file: %w", err)

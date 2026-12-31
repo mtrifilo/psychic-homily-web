@@ -244,6 +244,7 @@ func (s *RunSuite) TestRun() {
 	s.Empty(r.Mapping, "a choice of the rule is not the word of the file")
 	s.Equal([]string{"New on Sacred Records", "Undated here on Sacred Records", "Promo on Sacred Records"}, titles(r.Proposed))
 	s.Equal([]string{"Reissue on Sacred Records"}, titles(r.Reissues))
+	s.Equal([]albumlabels.CreditedArtist{{ArtistID: sun, MBID: sunID}}, r.Proposed[0].CreditedHere)
 	s.Equal([]string{"1990", "2012-05-01"}, []string{r.Reissues[0].Evidence.Earliest, r.Reissues[0].Evidence.OnLabelFrom}, "found by the old id of a merged album")
 	s.Equal([]string{"Unclear on Sacred Records"}, titles(r.Unclear))
 	held := map[string][]albumlabels.Reason{}
@@ -255,8 +256,8 @@ func (s *RunSuite) TestRun() {
 	s.Require().Len(r.Unsupported, 1)
 	s.Equal([]any{wrong, []string{"editor"}, []string{"Other"}}, []any{r.Unsupported[0].ReleaseID, r.Unsupported[0].Sources, r.Unsupported[0].Theirs})
 	s.Equal(1, r.Counts.OtherStatus, "the bootleg")
-	s.Equal(albumlabels.LabelCounts{Today: 6, Supported: 3, Unsupported: 1, Unchecked: 2, Proposed: 3, New: 1, Oldest: testutil.Ptr(2004), Newest: testutil.Ptr(2026), Reissues: 1, Unclear: 1, UnclearSameYear: 1, Held: 5}, r.Labels[0].Counts)
-	s.Equal(albumlabels.LabelCounts{Today: 1, Unchecked: 1}, r.Labels[2].Counts)
+	s.Equal(albumlabels.LabelCounts{LabelLookedAt: albumlabels.LabelLookedAt{Today: 6, Supported: 3, Unsupported: 1, Unchecked: 2}, Proposed: 3, New: 1, Oldest: testutil.Ptr(2004), Newest: testutil.Ptr(2026), Reissues: 1, Unclear: 1, UnclearSameYear: 1, Held: 5}, r.Labels[0].Counts)
+	s.Equal(albumlabels.LabelCounts{LabelLookedAt: albumlabels.LabelLookedAt{Today: 1, Unchecked: 1}}, r.Labels[2].Counts)
 	s.Len(r.Sample.Rows, 3)
 	s.Equal(2004, *r.Proposed[2].Year, "the year of a promotional pressing")
 	s.Contains(printed, "Nothing was written to the database.")

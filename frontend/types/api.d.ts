@@ -17264,7 +17264,7 @@ export interface components {
             music_at: string | null;
             /** @description The kind of night in the source's words, for example dance party. Null when the source does not say. */
             night_kind: string | null;
-            /** @description Artists that became orphaned (0 shows) after this update */
+            /** @description Artists this update left without a show and that the caller may delete */
             orphaned_artists?: components["schemas"]["OrphanedArtist"][] | null;
             /** Format: double */
             price: number | null;

@@ -355,6 +355,10 @@ export function useMarkNotificationsRead() {
       apiRequest<MarkReadResponse>(NOTIFICATION_ENDPOINTS.MARK_READ, {
         method: 'POST',
         body: JSON.stringify({ ids: ids ?? [] }),
+        // The tap that marks a row read also opens its page. The browser
+        // finishes a keepalive request after a reload, a closed tab or a full
+        // page load, and cancels any other.
+        keepalive: true,
       }),
     onSuccess: () => {
       void refetchAfterMutation(queryClient, NOTIFICATION_LOG_KEY)

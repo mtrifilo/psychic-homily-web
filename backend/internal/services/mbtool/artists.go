@@ -11,6 +11,11 @@ import (
 // HasIDSQL is true for a row of artists a that has a MusicBrainz id.
 const HasIDSQL = "btrim(coalesce(a.musicbrainz_artist_id, '')) <> ''"
 
+// OnlyMusicBrainzSQL is true for a row of release_labels rl whose every source is
+// MusicBrainz. It is false when no source is recorded.
+const OnlyMusicBrainzSQL = `coalesce((SELECT bool_and(said.source = '` + catalogm.ConnectionFactSourceMusicBrainz + `') FROM release_label_assertions said
+	WHERE said.release_id = rl.release_id AND said.label_id = rl.label_id), false)`
+
 // CountedShowSQL is true for a row of shows s that is approved and not cancelled.
 var CountedShowSQL = shared.PublicShowPredicateSQL("s") + " AND " + shared.UncancelledShowPredicateSQL("s")
 
