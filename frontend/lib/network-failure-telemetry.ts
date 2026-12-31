@@ -89,6 +89,7 @@ export const isNetworkFailure = (event: Sentry.Event): boolean =>
 /**
  * Sentry adds the page's address and referrer to every event. A slug taken out
  * of the request's path would still be in them, and so would search words.
+ * Breadcrumbs lose their search words too, but keep slugs, which are public.
  */
 export function scrubNetworkFailurePage(
   event: Sentry.ErrorEvent
