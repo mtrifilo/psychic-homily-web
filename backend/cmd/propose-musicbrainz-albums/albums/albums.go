@@ -16,9 +16,16 @@ const (
 	// ArtistBlocked: a file of excluded albums names it together with an artist of
 	// ours whom it credits.
 	ArtistBlocked Reason = "album_excluded_for_the_artist"
-	// PossibleMatch: we have an album without a MusicBrainz id, by the same artist
-	// and with the same or nearly the same title, or by nobody and with the same.
+	// PossibleMatch: we have an album without a MusicBrainz id, or with one that the
+	// download lacks, by the same artist and with the same or nearly the same title,
+	// or by nobody and with the same.
 	PossibleMatch Reason = "possible_match"
+	// SameAlbumHere: we have an album of the artist with the title, type and year,
+	// under another id, so MusicBrainz may have the one album twice.
+	SameAlbumHere Reason = "same_title_type_and_year_here"
+	// SameAlbumListed: the same of another album in this report. All of them are
+	// held back.
+	SameAlbumListed Reason = "same_title_type_and_year_in_this_report"
 	// OnExcludedRelease: a release of ours has the album's id, and a file of
 	// excluded releases names it, so it may be there for the wrong artist.
 	OnExcludedRelease Reason = "here_on_an_excluded_release"
@@ -31,13 +38,14 @@ const (
 	// OtherHasName: the artist of ours with the MusicBrainz id does not have the
 	// credited name, and another of ours does, so the id may be on the wrong one.
 	OtherHasName Reason = "another_artist_has_the_name"
-	// OnlyFeatured: every artist of ours on it is a guest of artists we do not have.
+	// OnlyFeatured: every artist of ours on it is a guest, also those in doubt.
 	OnlyFeatured Reason = "our_artists_are_only_guests"
 	// NoOfficialPressing: it has pressings that are not bootlegs, and none of them
 	// is official, such as one that was cancelled.
 	NoOfficialPressing Reason = "no_official_pressing"
-	// UncertainDate: it would count as new by its first official date, and has a
-	// pressing without a date or one from an earlier year, so it may be older.
+	// UncertainDate: a pressing of another status is from an earlier year than its
+	// first official date. For the era New an official pressing without a date is
+	// enough, since the album would count as new.
 	UncertainDate Reason = "may_be_older_than_its_date"
 	// UnclearWord: a joining word of the credit says nothing certain of the roles.
 	UnclearWord Reason = "unclear_joining_word"
@@ -47,7 +55,7 @@ const (
 )
 
 // Reasons are in the order in which the first one of an album is chosen.
-var Reasons = []Reason{ArtistBlocked, PossibleMatch, OnExcludedRelease, NoID, UnknownID, SharedID, Excluded, OtherHasName, OnlyFeatured, NoOfficialPressing, UncertainDate, UnclearWord, UnconfirmedWord}
+var Reasons = []Reason{ArtistBlocked, PossibleMatch, SameAlbumHere, SameAlbumListed, OnExcludedRelease, NoID, UnknownID, SharedID, Excluded, OtherHasName, OnlyFeatured, NoOfficialPressing, UncertainDate, UnclearWord, UnconfirmedWord}
 
 // Era is the part of the list an album is in.
 type Era string
@@ -76,13 +84,18 @@ type Report struct {
 	ExclusionFiles        []string `json:"exclusion_files"`
 	ReleaseExclusionFiles []string `json:"release_exclusion_files"`
 	AlbumExclusionFiles   []string `json:"album_exclusion_files"`
-	// ExcludedGone are the excluded artists that this database does not have, and
-	// ExcludedReleasesGone the excluded releases.
-	ExcludedGone         []uint   `json:"excluded_artists_not_in_database"`
-	ExcludedReleasesGone []uint   `json:"excluded_releases_not_in_database"`
-	Upcoming             string   `json:"upcoming_rule"`
-	Rules                []string `json:"rules"`
-	Counts               Counts   `json:"counts"`
+	// FieldExclusions counts the entries on one field of an artist, which count for
+	// nothing here.
+	FieldExclusions int `json:"exclusions_on_one_field"`
+	// ExcludedGone are the excluded artists that this database does not have,
+	// ExcludedAlbumsGone those with an excluded album, and ExcludedReleasesGone the
+	// excluded releases.
+	ExcludedGone         []mbtool.GoneArtist `json:"excluded_artists_not_in_database"`
+	ExcludedAlbumsGone   []mbtool.GoneArtist `json:"artists_with_excluded_albums_not_in_database"`
+	ExcludedReleasesGone []uint              `json:"excluded_releases_not_in_database"`
+	Upcoming             string              `json:"upcoming_rule"`
+	Rules                []string            `json:"rules"`
+	Counts               Counts              `json:"counts"`
 	// Labels has a row for each MusicBrainz label with a name like one of ours.
 	Labels []LabelRow `json:"labels"`
 	// LabelsNotFound are ours that no MusicBrainz label is named like.
@@ -109,14 +122,18 @@ type Album struct {
 	Date Date   `json:"date"`
 	// Credit is the whole credit as it is printed.
 	Credit string `json:"credit"`
-	// Artists are the credited artists of ours, in the order of the credit.
-	Artists []Artist `json:"artists"`
+	// Artists are the credited artists of ours with a safe id, in the order of the
+	// credit, and InDoubt those whose id or name leaves a doubt, who hold it back.
+	Artists []Artist  `json:"artists"`
+	InDoubt []Doubted `json:"artists_of_ours_in_doubt,omitempty"`
 	// NotOurs are the credited artists we do not have. None is proposed.
 	NotOurs []Stranger `json:"artists_we_lack"`
 	// HeldWord is the word of the credit behind UnclearWord or UnconfirmedWord.
 	HeldWord  string    `json:"held_word,omitempty"`
 	Pressings Pressings `json:"pressings"`
 	Label     Label     `json:"label"`
+	// DateDoubt says why the album can be older than Date, or is empty.
+	DateDoubt string `json:"may_be_older_because,omitempty"`
 	// Announceable is whether catalog.ReleaseAnnounceable would call the album new
 	// at the time of the report, stored as Date says. NotAnnounceable is its reason
 	// for a no.
@@ -163,6 +180,16 @@ type Artist struct {
 	NameDiffers    bool   `json:"name_differs"`
 }
 
+// Doubted is an artist of ours who may be the credited one.
+type Doubted struct {
+	ArtistID   uint             `json:"artist_id"`
+	Name       string           `json:"name"`
+	CreditedAs string           `json:"credited_as"`
+	Role       string           `json:"role,omitempty"`
+	Position   int              `json:"position_in_credit"`
+	Doubts     []mbtool.IDDoubt `json:"doubts"`
+}
+
 type Stranger struct {
 	MBID           string `json:"musicbrainz_id"`
 	Name           string `json:"name"`
@@ -197,9 +224,6 @@ const (
 	// UncertainLabel: one could be ours, by a name that does not show it.
 	UncertainLabel LabelState = "uncertain"
 )
-
-// LabelStates are in the order of the summary.
-var LabelStates = []LabelState{OneLabel, SeveralLabels, UncertainLabel, NoLabelOfOurs}
 
 // Label is what the album's pressings, bootlegs left out, say of its label.
 type Label struct {
@@ -267,6 +291,8 @@ type StrangerAlbum struct {
 	Date           Date         `json:"date"`
 	Credit         string       `json:"credit"`
 	Labels         []LabelMatch `json:"labels"`
+	// DateDoubt is that of Album.
+	DateDoubt string `json:"may_be_older_because,omitempty"`
 }
 
 // Release is one of ours.
@@ -306,6 +332,8 @@ type Counts struct {
 
 	Proposed map[Era]Group `json:"proposed"`
 	ByYear   []Year        `json:"proposed_by_year"`
+	// ByLabel counts the proposals with a proposed label. Each has one.
+	ByLabel []LabelCount `json:"proposed_by_label"`
 	// Held counts held albums by their first reason, so they add up. HeldAny
 	// counts them by each reason they have, and HeldNew those of the era New by
 	// the first.
@@ -338,6 +366,7 @@ type Group struct {
 	WithStranger int `json:"with_an_artist_we_lack"`
 	SeveralOfUs  int `json:"with_several_artists_of_ours"`
 	NameDiffers  int `json:"with_an_artist_of_another_name"`
+	DateDoubted  int `json:"with_a_doubt_about_the_date"`
 	SameTitle    int `json:"with_the_title_of_another_album_here"`
 	// SameTitleListed counts those that have Album.SameTitleListed.
 	SameTitleListed int `json:"with_the_title_of_another_in_this_report"`
@@ -349,6 +378,12 @@ type Year struct {
 	// Upcoming counts those of an artist with an upcoming show, Others the rest.
 	Upcoming int `json:"with_upcoming_show"`
 	Others   int `json:"others"`
+}
+
+// LabelCount counts the proposals that would get one label of ours.
+type LabelCount struct {
+	OurLabel
+	Albums map[Era]int `json:"albums"`
 }
 
 // Sample is drawn from the proposals, half from the era New.

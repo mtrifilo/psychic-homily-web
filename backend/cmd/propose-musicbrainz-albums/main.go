@@ -6,7 +6,8 @@
 // Usage:
 //
 //	go run ./cmd/propose-musicbrainz-albums --env <file> --dump <dir> --out albums.json \
-//	    [--new-from-year 2026] [--exclude <file.json>]... [--exclude-releases <file.json>]...
+//	    [--new-from-year 2026] [--exclude <file.json>]... [--exclude-releases <file.json>]... \
+//	    [--exclude-albums <file.json>]...
 //
 // An album is a MusicBrainz release group of the type Album or EP without a
 // secondary type such as Live or Compilation, that credits an artist of ours whose
@@ -14,12 +15,14 @@
 // download. We have it when a release of ours has its id, or an old id merged into
 // it. One with nothing but bootlegs and pseudo-releases is left out.
 //
-// An album is held back, with the reasons, when a release of ours without an id
-// has nearly the same title and the same artist, when a release that has its id is
+// An album is held back, with the reasons, when it is excluded for an artist it
+// credits, when a release of ours without an id that can be compared has nearly the
+// same title and the same artist, when one with another id or another album of the
+// report has the title, artist, type and year, when a release that has its id is
 // excluded, when the credit names another artist of ours whose id is not safe,
 // when an artist of ours does not have the credited name and another one does,
-// when all of ours on it are guests, when it has no official pressing, when a
-// new one may be older than its date, and when a joining word of the credit is
+// when all of ours on it are guests, when it has no official pressing, when it
+// may be older than its date, and when a joining word of the credit is
 // not in the rule of mbtool.ReadCredit. Artists that we lack are named and never
 // proposed.
 //
@@ -33,7 +36,8 @@
 // --exclude names a JSON list of artists and --exclude-releases one of releases,
 // in the formats that mbtool.Exclusion and mbtool.ReleaseExclusion describe.
 // --exclude-albums names a list of mbtool.AlbumExclusion: albums that one artist of
-// ours must not get, and that stay allowed for any other.
+// ours must not get. One that also credits another artist of ours is held back
+// too. An exclusion of an artist who is gone counts for those of ours with the name.
 package main
 
 import (
@@ -135,7 +139,7 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 		return err
 	}
 	r := albums.Report{DryRun: true, GeneratedAt: time.Now().UTC(), NewFromYear: opts.newFromYear, ExclusionFiles: opts.excludePaths,
-		ReleaseExclusionFiles: opts.excludeReleasePaths, AlbumExclusionFiles: opts.excludeAlbumPaths, Upcoming: mbtool.UpcomingRule, Rules: rules}
+		ReleaseExclusionFiles: opts.excludeReleasePaths, AlbumExclusionFiles: opts.excludeAlbumPaths, FieldExclusions: excluded.FieldEntries, Upcoming: mbtool.UpcomingRule, Rules: rules}
 	r.Download.Directory, r.Download.ExportedAt = opts.dumpDir, dump.ExportedAt.UTC()
 	if r.Database, err = mbtool.Target(database, environment); err != nil {
 		return err
@@ -187,7 +191,7 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	if err != nil {
 		return err
 	}
-	d := newDecider(&r, from, labels, found, theirs, exclusions{artists: excluded.Artists, releases: excludedReleases, albums: excludedAlbums})
+	d := newDecider(&r, from, labels, found, theirs, exclusions{artists: excluded, releases: excludedReleases, albums: excludedAlbums})
 	candidates := d.choose(found.Albums, theirs)
 	groups = nil
 	for _, c := range candidates {

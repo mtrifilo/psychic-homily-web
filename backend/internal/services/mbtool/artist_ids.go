@@ -31,8 +31,8 @@ type ArtistIDs struct {
 	current  map[string]string
 	excluded map[uint][]string
 	// holders lists our artists by the current id they have, and byName those with
-	// a doubt, by NameKey.
-	holders, byName map[string][]*OurArtist
+	// a doubt and everyone all of them, by NameKey.
+	holders, byName, everyone map[string][]*OurArtist
 
 	// Unknown counts the artists whose id the download lacks.
 	Unknown int
@@ -43,7 +43,7 @@ type ArtistIDs struct {
 // NewArtistIDs takes all our artists, the current id of each of their ids that the
 // download has (mbdump.AlbumCredits.Artists), and Exclusions.Artists.
 func NewArtistIDs(artists []*OurArtist, current map[string]string, excluded map[uint][]string) *ArtistIDs {
-	ids := &ArtistIDs{current: current, excluded: excluded, holders: map[string][]*OurArtist{}, byName: map[string][]*OurArtist{}}
+	ids := &ArtistIDs{current: current, excluded: excluded, holders: map[string][]*OurArtist{}, byName: map[string][]*OurArtist{}, everyone: map[string][]*OurArtist{}}
 	gone := maps.Clone(excluded)
 	for _, a := range artists {
 		delete(gone, a.ArtistID)
@@ -56,6 +56,7 @@ func NewArtistIDs(artists []*OurArtist, current map[string]string, excluded map[
 		ids.holders[ids.Current(a.MBID)] = append(ids.holders[ids.Current(a.MBID)], a)
 	}
 	for _, a := range artists {
+		ids.everyone[NameKey(a.Name)] = append(ids.everyone[NameKey(a.Name)], a)
 		if len(ids.Doubts(a)) > 0 {
 			ids.byName[NameKey(a.Name)] = append(ids.byName[NameKey(a.Name)], a)
 		}
@@ -108,10 +109,12 @@ func (ids *ArtistIDs) Doubts(a *OurArtist) map[IDDoubt]string {
 }
 
 // Named are ours with the name of a credited artist and a doubt about the id.
-func (ids *ArtistIDs) Named(c mbdump.CreditedArtist) []*OurArtist {
-	found := slices.Clone(ids.byName[NameKey(c.Name)])
+func (ids *ArtistIDs) Named(c mbdump.CreditedArtist) []*OurArtist { return named(ids.byName, c) }
+
+func named(byName map[string][]*OurArtist, c mbdump.CreditedArtist) []*OurArtist {
+	found := slices.Clone(byName[NameKey(c.Name)])
 	if NameKey(c.CreditedAs) != NameKey(c.Name) {
-		found = append(found, ids.byName[NameKey(c.CreditedAs)]...)
+		found = append(found, byName[NameKey(c.CreditedAs)]...)
 	}
 	return found
 }
@@ -119,7 +122,7 @@ func (ids *ArtistIDs) Named(c mbdump.CreditedArtist) []*OurArtist {
 // OtherWithName says who of ours has the credited name when a, who has the id,
 // does not: the id may be on the wrong one of them. Else it is empty.
 func (ids *ArtistIDs) OtherWithName(a *OurArtist, c mbdump.CreditedArtist) string {
-	others := ids.Named(c)
+	others := named(ids.everyone, c)
 	if len(others) == 0 || a.IsNamed(c) {
 		return ""
 	}

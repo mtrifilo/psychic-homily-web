@@ -2,6 +2,7 @@ package main
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -20,13 +21,46 @@ var (
 // accents and punctuation. A title made of nothing else keeps all its words.
 func titleWords(title string) []string {
 	key := mbtool.NameKey(title)
-	short := formatWord.ReplaceAllString(strings.TrimSpace(inBrackets.ReplaceAllString(key, " ")), "")
+	return wordsOf(key, inBrackets.ReplaceAllString(key, " "))
+}
+
+// wholeTitle is a title in one word, brackets included: an edition with a note in
+// them has another one.
+func wholeTitle(title string) string {
+	key := mbtool.NameKey(title)
+	return strings.Join(wordsOf(key, key), "")
+}
+
+// wordsOf gives the words of short, or of all of key when short leaves none.
+func wordsOf(key, short string) []string {
+	short = formatWord.ReplaceAllString(strings.TrimSpace(short), "")
 	words := bareWords(strings.TrimPrefix(short, "the "))
 	if len(words) == 0 || len(words) == 1 && words[0] == "the" {
 		words = bareWords(key)
 	}
 	if len(words) == 0 {
 		words = strings.Fields(key)
+	}
+	for i, word := range words {
+		if same, ok := sameWord[word]; ok {
+			words[i] = same
+		}
+	}
+	return words
+}
+
+// sameWord gives one form to words that titles write in two ways. The Roman
+// numerals I, V and X are left out, since they are letters and words too.
+var sameWord = map[string]string{"volume": "vol", "part": "pt", "ii": "2", "iii": "3", "iv": "4", "vi": "6", "vii": "7", "viii": "8", "ix": "9"}
+
+// ofAct are the words of a title without the act's name before them. A title that
+// says it has none is the name itself.
+func ofAct(words, act []string) []string {
+	switch joined := strings.Join(words, ""); {
+	case joined == "selftitled" || joined == "untitled" || joined == "st":
+		return act
+	case len(words) > len(act) && slices.Equal(words[:len(act)], act):
+		return words[len(act):]
 	}
 	return words
 }
@@ -45,17 +79,17 @@ func bareWords(text string) []string {
 }
 
 const (
-	// A title shorter than this has to be the same: one letter makes another word.
-	minNearLetters = 5
-	// lettersPerSlip is how many letters there are for each that may differ.
-	lettersPerSlip = 8
+	// In a title shorter than the first no letter may differ, and in one shorter
+	// than the second only one: it would be another word. In any other, two.
+	oneSlipLetters, twoSlipLetters = 4, 8
 )
 
 func sameTitle(a, b []string) bool { return strings.Join(a, "") == strings.Join(b, "") }
 
 // nearTitle reports whether two titles can name one album: they are the same, or
 // one is the beginning of the other, as without its subtitle, or they differ in a
-// letter or two. Titles with other digits are two parts of a series.
+// letter or two and in no digit: 1 and 2 are two parts of a series. A beginning can
+// be the first part of one too, and counts all the same.
 func nearTitle(a, b []string) bool {
 	if sameTitle(a, b) {
 		return true
@@ -64,17 +98,19 @@ func nearTitle(a, b []string) bool {
 	if len(short) > len(long) {
 		short, long = long, short
 	}
-	if len(short) < len(long) && letters(short) >= minNearLetters && strings.Join(short, " ") == strings.Join(long[:len(short)], " ") {
+	if slices.Equal(short, long[:len(short)]) {
 		return true
 	}
 	x, y := []rune(strings.Join(a, "")), []rune(strings.Join(b, ""))
-	if digits(x) != digits(y) || min(len(x), len(y)) < minNearLetters {
+	slips := 2
+	switch n := min(len(x), len(y)); {
+	case n < oneSlipLetters:
 		return false
+	case n < twoSlipLetters:
+		slips = 1
 	}
-	return distance(x, y) <= 1+min(len(x), len(y))/lettersPerSlip
+	return digits(x) == digits(y) && distance(x, y) <= slips
 }
-
-func letters(words []string) int { return len([]rune(strings.Join(words, ""))) }
 
 func digits(text []rune) string {
 	return strings.Map(func(r rune) rune {

@@ -30,8 +30,7 @@ type FoundAlbums struct {
 	// Labels are all those accepted by name, with an album or without, in the
 	// order of their ids.
 	Labels []Label
-	// Rows says how many rows each table had, in reading order. A table that is
-	// read twice is there twice.
+	// Rows says how many rows each table had, in reading order.
 	Rows []TableRows
 }
 

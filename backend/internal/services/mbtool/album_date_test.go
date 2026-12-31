@@ -24,6 +24,8 @@ func TestReadAlbumDate(t *testing.T) {
 			"1 of its 2 official pressings have no date"},
 		"an earlier promotion": {[]*mbdump.Pressing{pressing("Official", 2026, 0, 0), pressing("Promotion", 2025, 0, 0)}, "2026", "", 2026,
 			"a pressing of status Promotion is dated 2025"},
+		"an earlier promotion and an undated one": {[]*mbdump.Pressing{pressing("Official", 2026, 0, 0), pressing("Official", 0, 0, 0), pressing("Promotion", 2025, 0, 0)}, "2026", "", 2026,
+			"a pressing of status Promotion is dated 2025"},
 		"an earlier bootleg":   {[]*mbdump.Pressing{pressing("Official", 2026, 0, 0), pressing("Bootleg", 2025, 0, 0)}, "2026", "", 2026, ""},
 		"no official pressing": {[]*mbdump.Pressing{pressing("", 2025, 1, 1)}, "", "", 0, ""},
 		"no pressing whatever": {nil, "", "", 0, ""},

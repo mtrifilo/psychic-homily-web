@@ -70,7 +70,7 @@ func TestReadAlbumExclusions(t *testing.T) {
 	}
 	const id = "1a1ad42d-7369-4371-99cf-a9bde5a4744e"
 	first := write(`[{"artist_id": 1, "name": "One", "release_id": 5, "wrong_artist_mbid": "x", "release_group_mbid": "1A1AD42D-7369-4371-99CF-A9BDE5A4744E"}]`)
-	got, err := ReadAlbumExclusions([]string{first, write(`[{"artist_id": 2, "release_group_mbid": "` + id + `"}]`)})
+	got, err := ReadAlbumExclusions([]string{first, write(`[{"artist_id": 2, "release_group_mbid": "1a1ad42d7369437199cfa9bde5a4744e"}]`)})
 	require.NoError(t, err)
 	assert.Equal(t, AlbumExclusions{{ArtistID: 1, ReleaseGroupID: id, Name: "One"}, {ArtistID: 2, ReleaseGroupID: id}}, got)
 	assert.NoError(t, got.CheckNames(map[uint]string{1: "ONE", 2: "Two"}))
@@ -83,4 +83,21 @@ func TestReadAlbumExclusions(t *testing.T) {
 		_, err := ReadAlbumExclusions([]string{first, write(body)})
 		assert.Error(t, err, name)
 	}
+}
+
+func TestForArtists_AGoneArtistCountsForThoseWithTheName(t *testing.T) {
+	ours := []*OurArtist{{ArtistID: 1, Name: "MDC"}, {ArtistID: 2, Name: "Other"}, {ArtistID: 3, Name: "M D C"}}
+	e := Exclusions{Artists: map[uint][]string{2: {"wrong"}, 8: {"unnamed"}, 9: {"suspect", "unclear"}, 3: {"own"}}, Names: map[uint][]string{9: {"M.D.C."}}}
+	got, gone := e.ForArtists(ours)
+	inherited := "artist 9, who had the name and is gone, is excluded: suspect; unclear"
+	assert.Equal(t, map[uint][]string{1: {inherited}, 2: {"wrong"}, 3: {"own", inherited}, 8: {"unnamed"}, 9: {"suspect", "unclear"}}, got)
+	want := []GoneArtist{{ArtistID: 8, Names: []string{}, AppliesTo: []uint{}}, {ArtistID: 9, Names: []string{"M.D.C."}, AppliesTo: []uint{1, 3}}}
+	assert.Equal(t, want, gone)
+	assert.Equal(t, []string{"own"}, e.Artists[3], "e stays as it was")
+
+	albums := AlbumExclusions{{ArtistID: 9, ReleaseGroupID: "x", Name: "M.D.C."}, {ArtistID: 9, ReleaseGroupID: "y"}, {ArtistID: 2, ReleaseGroupID: "z"}}
+	more, gone := albums.ForArtists(ours)
+	assert.Equal(t, append(albums[:3:3], AlbumExclusion{ArtistID: 1, ReleaseGroupID: "x"}, AlbumExclusion{ArtistID: 3, ReleaseGroupID: "x"},
+		AlbumExclusion{ArtistID: 1, ReleaseGroupID: "y"}, AlbumExclusion{ArtistID: 3, ReleaseGroupID: "y"}), more)
+	assert.Equal(t, want[1:], gone)
 }

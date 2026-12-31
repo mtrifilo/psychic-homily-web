@@ -18,8 +18,9 @@ type ourRelease struct {
 	artists []*ourArtist
 	// words are the titleWords of its title.
 	words []string
-	// unmatched is set when it has no release group id that the download has.
-	unmatched bool
+	// current is the current release group id, or empty when it has none that the
+	// download has.
+	current string
 }
 
 // ours is our side of the comparison.

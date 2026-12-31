@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"psychic-homily-backend/cmd/propose-musicbrainz-albums/albums"
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
+	"psychic-homily-backend/internal/testutil"
 )
 
 var today = time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
@@ -28,7 +30,7 @@ type catalog struct {
 
 func newCatalog() *catalog {
 	return &catalog{theirs: mbdump.AlbumCredits{Albums: map[string]*mbdump.AlbumCredit{}, Artists: map[string]string{}}, pressings: map[string][]*mbdump.Pressing{},
-		excluded: exclusions{artists: map[uint][]string{}, releases: map[uint][]string{}}}
+		excluded: exclusions{artists: mbtool.Exclusions{Artists: map[uint][]string{}, Names: map[uint][]string{}}, releases: map[uint][]string{}}}
 }
 
 func (c *catalog) artist(id uint, name, mbid string) *ourArtist {
@@ -151,7 +153,7 @@ func TestDecide_LeavesOut(t *testing.T) {
 	c := newCatalog()
 	c.artist(1, "Sun", "sun")
 	c.artist(2, "Out", "out")
-	c.excluded.artists[2] = []string{"wrong act"}
+	c.excluded.artists.Artists[2] = []string{"wrong act"}
 	c.album("Live", official("2026"), "Sun").SecondaryTypes = []string{"Live"}
 	c.album("Song", official("2026"), "Sun")
 	c.found.Albums[1].PrimaryType = "Single"
@@ -204,6 +206,28 @@ func TestDecide_HoldsBack(t *testing.T) {
 			c.release(11, "Gnosis II", "")
 			c.album("Gnosis", official("2026"), "Sun")
 		}, "Gnosis: 1 main [possible_match]"},
+		"one we have under another id": {func(c *catalog, sun *ourArtist) {
+			c.release(10, "Gnosis!", "sisong", sun)
+			c.theirs.Albums["sisong"] = &mbdump.AlbumCredit{MBID: "sisong"}
+			c.album("Gnosis", official("2026"), "Sun")
+			c.ours.releases[0].Type = "lp"
+		}, "Gnosis: 1 main [same_title_type_and_year_here]"},
+		"one whose guest is ours and whose main artist is in doubt": {func(c *catalog, _ *ourArtist) {
+			c.artist(3, "Moon", "")
+			c.album("Gnosis", official("2026"), "Moon", " feat. ", "Sun")
+		}, "Gnosis: 1 featured [our_artist_has_no_id]"},
+		"one by an artist whose excluded entry is gone": {func(c *catalog, _ *ourArtist) {
+			c.artist(3, "Moon", "moon")
+			c.excluded.artists.Artists[9], c.excluded.artists.Names[9] = []string{"wrong act"}, []string{"M.O.O.N."}
+			c.album("Gnosis", official("2026"), "Sun", " & ", "Moon")
+		}, "Gnosis: 1 main [artist_excluded]"},
+		"an old one with an earlier promotion": {func(c *catalog, _ *ourArtist) {
+			c.album("Gnosis", []*mbdump.Pressing{pressing("Official", "2001"), pressing("Promotion", "2000")}, "Sun")
+		}, "Gnosis: 1 main [may_be_older_than_its_date]"},
+		"one named after the act": {func(c *catalog, sun *ourArtist) {
+			c.release(10, "Self-Titled", "", sun)
+			c.album("Sun", official("2026"), "Sun")
+		}, "Sun: 1 main [possible_match]"},
 		"one on an excluded release": {func(c *catalog, sun *ourArtist) {
 			c.excluded.releases[10] = []string{"wrong match"}
 			c.release(10, "Gnosis", "gnosis", sun)
@@ -215,7 +239,7 @@ func TestDecide_HoldsBack(t *testing.T) {
 		}, "Gnosis: 1 main [our_artist_has_no_id]"},
 		"one with another of ours who is excluded": {func(c *catalog, _ *ourArtist) {
 			c.artist(3, "Luna", "moon")
-			c.excluded.artists[3] = []string{"wrong act"}
+			c.excluded.artists.Artists[3] = []string{"wrong act"}
 			c.album("Gnosis", official("2026"), "Sun", " & ", "Moon")
 		}, "Gnosis: 1 main [artist_excluded]"},
 		"one with two of ours who share an id": {func(c *catalog, _ *ourArtist) {
@@ -264,6 +288,7 @@ func TestDecide_HoldsBack(t *testing.T) {
 			assert.Equal(t, []string{tc.want}, lines(r.Held))
 			require.Len(t, r.Held[0].Why, len(r.Held[0].Reasons))
 			assert.Equal(t, 1, r.Counts.Held[r.Held[0].Reasons[0]])
+			assert.Empty(t, slices.DeleteFunc(r.Held[0].SameTitle, func(same albums.Release) bool { return same.ReleaseGroupID != "gnosis" }), "not the album itself")
 			if r.Held[0].Reasons[0] == albums.PossibleMatch {
 				assert.Equal(t, uint(10), r.Held[0].PossibleMatches[0].ReleaseID)
 			}
@@ -288,7 +313,7 @@ func TestDecide_AnotherAlbumOfTheTitleIsNoMatch(t *testing.T) {
 func TestDecide_AnAlbumExcludedForOneArtistIsProposedForAnother(t *testing.T) {
 	c := newCatalog()
 	c.artist(1, "Sun", "sun")
-	c.artist(3, "Sun", "")
+	c.artist(3, "Star", "star")
 	c.album("Gnosis", official("2026"), "Sun")
 	c.excluded.albums = mbtool.AlbumExclusions{{ArtistID: 3, ReleaseGroupID: "gnosis"}}
 	r := c.decide(t)
@@ -309,6 +334,46 @@ func TestDecide_OneReleaseThatIsNotExcludedIsEnoughToHaveAnAlbum(t *testing.T) {
 		assert.Equal(t, 1, r.Counts.Had, order)
 		assert.Empty(t, r.Held)
 	}
+}
+
+func TestDecide_HoldsBackAllOfOneTitleTypeAndYear(t *testing.T) {
+	c := newCatalog()
+	sun := c.artist(1, "Sun", "sun")
+	c.release(10, "Gnosis", "first", sun)
+	c.theirs.Albums["first"] = &mbdump.AlbumCredit{MBID: "first"}
+	c.ours.releases[0].Type, c.ours.releases[0].Year = "lp", testutil.Ptr(1999)
+	c.album("Gnosis", official("2020"), "Sun")
+	c.album("The Gnosis", nil, "Sun")
+	c.pressings["the gnosis"] = []*mbdump.Pressing{pressing("Official", "")}
+	c.album("Gnosis (Deluxe)", official("2020"), "Sun")
+	c.album("Gnosis LP", official("2021"), "Sun")
+	r := c.decide(t)
+	assert.Equal(t, []string{"Gnosis (Deluxe): 1 main"}, lines(r.Proposed), "nothing holds an edition back")
+	assert.Equal(t, []string{"Gnosis: 1 main [same_title_type_and_year_in_this_report]", "Gnosis LP: 1 main [same_title_type_and_year_in_this_report]",
+		"The Gnosis: 1 main [same_title_type_and_year_here same_title_type_and_year_in_this_report]"}, lines(r.Held), "a year that is not known can be the same")
+	assert.Equal(t, "the gnosis, The Gnosis, is in this report too", r.Held[0].Why[0])
+	assert.Equal(t, []string{"gnosis (deluxe)", "gnosis lp", "the gnosis"}, r.Held[0].SameTitleListed)
+}
+
+func TestDecide_NamesEveryArtistInDoubt(t *testing.T) {
+	c := newCatalog()
+	c.artist(1, "Sun", "sun")
+	c.artist(2, "Moon", "")
+	c.artist(3, "Star", "")
+	c.album("Gnosis", official("2026"), "Sun", " & ", "Moon", " feat. ", "Star")
+	r := c.decide(t)
+	require.Len(t, r.Held, 1)
+	none := []mbtool.IDDoubt{mbtool.NoID}
+	assert.Equal(t, []albums.Doubted{{ArtistID: 2, Name: "Moon", CreditedAs: "Moon", Role: "main", Position: 1, Doubts: none},
+		{ArtistID: 3, Name: "Star", CreditedAs: "Star", Role: "featured", Position: 2, Doubts: none}}, r.Held[0].InDoubt)
+	assert.Contains(t, r.Held[0].Why[0], "artist 2, Moon")
+	assert.Contains(t, r.Held[0].Why[0], "artist 3, Star")
+}
+
+func TestGiveReasons_RefusesAReasonOutsideTheList(t *testing.T) {
+	a := &judged{held: held{}}
+	a.held.add("new_doubt", "why")
+	assert.ErrorContains(t, a.giveReasons(), "new_doubt")
 }
 
 func TestDecide_NotesTwoListedAlbumsOfOneTitle(t *testing.T) {
@@ -334,6 +399,7 @@ func TestDecide_TakesTheDateOfTheOfficialPressings(t *testing.T) {
 	require.Len(t, r.Proposed, 1)
 	assert.Equal(t, "2001-05-09", r.Proposed[0].Date.Value)
 	assert.Equal(t, albums.Pressings{Official: 3, OfficialUndated: 1, Other: map[string]int{"Bootleg": 1, "Promotion": 1, "Withdrawn": 1}, EarliestOther: "2001-04"}, r.Proposed[0].Pressings)
+	assert.Equal(t, "1 of its 3 official pressings have no date", r.Proposed[0].DateDoubt)
 }
 
 func TestDecide_CountsTheAlbumsOfALabel(t *testing.T) {
@@ -349,7 +415,7 @@ func TestDecide_CountsTheAlbumsOfALabel(t *testing.T) {
 	c.album("Here", on("2026"), "Sun")
 	c.release(10, "Here", "here", sun)
 	c.album("Older", on("2001"), "Sun")
-	c.album("Debut", on("2026-04-01"), "Stranger")
+	c.album("Debut", append(on("2026-04-01"), pressing("Promotion", "2025")), "Stranger")
 	c.album("Old debut", on("2025"), "Stranger")
 	c.album("By a name", on("2026"), "Moon")
 	sampler := c.album("Sampler", on("2026"), "Various Artists")
@@ -364,7 +430,8 @@ func TestDecide_CountsTheAlbumsOfALabel(t *testing.T) {
 	c.album("Unclear", on("2026"), "Sun", " with ", "Stranger")
 	assert.Equal(t, 1, c.decide(t).Labels[0].NewHeld)
 	require.Len(t, r.ByStrangers, 1)
-	assert.Equal(t, "Debut", r.ByStrangers[0].Title)
+	assert.Equal(t, []string{"Debut", "a pressing of status Promotion is dated 2025"}, []string{r.ByStrangers[0].Title, r.ByStrangers[0].DateDoubt})
+	assert.Equal(t, []albums.LabelCount{{OurLabel: c.ours.labels[0], Albums: map[albums.Era]int{albums.New: 1, albums.Older: 1}}}, r.Counts.ByLabel)
 	assert.Equal(t, &c.ours.labels[0], r.Proposed[0].Label.Proposed)
 }
 
@@ -372,9 +439,9 @@ func TestDecide_CountsExclusionsThatNameNothingHere(t *testing.T) {
 	c := newCatalog()
 	c.artist(1, "Sun", "sun")
 	c.release(10, "Gnosis", "gnosis")
-	c.excluded.artists[9], c.excluded.releases[10], c.excluded.releases[11] = nil, nil, nil
+	c.excluded.artists.Artists[9], c.excluded.releases[10], c.excluded.releases[11] = nil, nil, nil
 	r := c.decide(t)
-	assert.Equal(t, []uint{9}, r.ExcludedGone)
+	assert.Equal(t, []mbtool.GoneArtist{{ArtistID: 9, Names: []string{}, AppliesTo: []uint{}}}, r.ExcludedGone)
 	assert.Equal(t, []uint{11}, r.ExcludedReleasesGone)
 	assert.Equal(t, []int{1, 0, 1}, []int{r.Counts.Releases, r.Counts.ReleasesWithoutID, r.Counts.ReleasesUnknownID})
 }

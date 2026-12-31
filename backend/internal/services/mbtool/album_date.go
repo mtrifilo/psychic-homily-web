@@ -52,16 +52,19 @@ func (d AlbumDate) Stored() (date *string, year *int) {
 	return date, year
 }
 
+// IsAfterOther reports whether Other is from an earlier year than First.
+func (d AlbumDate) IsAfterOther() bool { return d.Other.Year != 0 && d.Other.Year < d.First.Year }
+
 // MayBeOlder says why the album can be of an earlier year than First. Else it is
 // empty.
 func (d AlbumDate) MayBeOlder() string {
 	switch {
 	case d.First.Year == 0:
 		return ""
+	case d.IsAfterOther():
+		return fmt.Sprintf("a pressing of status %s is dated %s", d.OtherStatus, d.Other)
 	case d.Undated > 0:
 		return fmt.Sprintf("%d of its %d official pressings have no date", d.Undated, d.Official)
-	case d.Other.Year != 0 && d.Other.Year < d.First.Year:
-		return fmt.Sprintf("a pressing of status %s is dated %s", d.OtherStatus, d.Other)
 	}
 	return ""
 }

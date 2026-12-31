@@ -37,5 +37,5 @@ func TestArtistIDs(t *testing.T) {
 	assert.Equal(t, []*OurArtist{none}, ids.Named(mbdump.CreditedArtist{Name: "Sun", CreditedAs: "The Sun"}), "one with a safe id is not told by the name")
 	assert.Empty(t, ids.OtherWithName(sun, mbdump.CreditedArtist{Name: "Sun", CreditedAs: "Sun"}))
 	sol := &OurArtist{ArtistID: 7, Name: "Sol", MBID: "sun"}
-	assert.Equal(t, "artist 7, Sol, does not have the credited name, and artist 5, SUN does", ids.OtherWithName(sol, mbdump.CreditedArtist{Name: "Sun", CreditedAs: "Sun"}))
+	assert.Equal(t, "artist 7, Sol, does not have the credited name, and artist 1, Sun and artist 5, SUN does", ids.OtherWithName(sol, mbdump.CreditedArtist{Name: "Sun", CreditedAs: "Sun"}))
 }

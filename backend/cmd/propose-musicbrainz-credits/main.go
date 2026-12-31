@@ -168,7 +168,8 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 		return err
 	}
 	r.Download.Rows = theirs.Rows
-	decideAll(&r, artists, albums, theirs, exclusions{artists: excluded.Artists, releases: excludedReleases})
+	excludedArtists, _ := excluded.ForArtists(artists)
+	decideAll(&r, artists, albums, theirs, exclusions{artists: excludedArtists, releases: excludedReleases})
 	count(&r)
 	r.Sample = drawSample(r.Proposed, sampleSize)
 	printReport(w, r)
