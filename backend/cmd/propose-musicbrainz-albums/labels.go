@@ -9,19 +9,6 @@ import (
 	"psychic-homily-backend/internal/services/mbtool"
 )
 
-// businessWords can stand at the end of a label's name on one side and be missing
-// on the other.
-var businessWords = []string{"records", "record", "recordings", "recording", "rec", "co", "company", "inc", "ltd", "llc", "label"}
-
-// shortName is a label's NameKey without the business words at its end.
-func shortName(name string) string {
-	words := strings.Fields(mbtool.NameKey(name))
-	for len(words) > 1 && slices.Contains(businessWords, strings.Trim(words[len(words)-1], ".,")) {
-		words = words[:len(words)-1]
-	}
-	return strings.Trim(strings.Join(words, " "), ".,")
-}
-
 // ourLabels finds which MusicBrainz labels are, or could be, ours. No label of
 // ours has a MusicBrainz id, so the name is all there is to go by.
 type ourLabels struct {
@@ -32,20 +19,14 @@ func newOurLabels(all []albums.OurLabel) *ourLabels {
 	l := &ourLabels{byKey: map[string][]albums.OurLabel{}, byShort: map[string][]albums.OurLabel{}}
 	for _, label := range all {
 		l.byKey[mbtool.NameKey(label.Name)] = append(l.byKey[mbtool.NameKey(label.Name)], label)
-		l.byShort[shortName(label.Name)] = append(l.byShort[shortName(label.Name)], label)
+		l.byShort[mbtool.ShortLabelName(label.Name)] = append(l.byShort[mbtool.ShortLabelName(label.Name)], label)
 	}
 	return l
 }
 
 // isLike reports whether a MusicBrainz label has the name of one of ours, or one
 // that is nearly it.
-func (l *ourLabels) isLike(name string) bool { return len(l.byShort[shortName(name)]) > 0 }
-
-// isRecordLabel reports whether a MusicBrainz label is no placeholder such as [no
-// label], and no company that releases nothing under its own name.
-func isRecordLabel(name, kind string) bool {
-	return !mbtool.IsLabelPlaceholder(name) && !mbtool.StandsForNoLabel(name) && !mbtool.IsDistributorPlaceholder(name) && !slices.Contains(notRecordLabels, kind)
-}
+func (l *ourLabels) isLike(name string) bool { return len(l.byShort[mbtool.ShortLabelName(name)]) > 0 }
 
 // match gives the matches of each MusicBrainz label, by its id, out of all those
 // that isLike accepts. A label of ours whose whole name one MusicBrainz label has,
@@ -63,12 +44,12 @@ func (l *ourLabels) match(theirs []mbdump.Label) map[string][]albums.LabelMatch 
 	}
 	out := map[string][]albums.LabelMatch{}
 	for _, t := range theirs {
-		for _, ours := range l.byShort[shortName(t.Name)] {
+		for _, ours := range l.byShort[mbtool.ShortLabelName(t.Name)] {
 			m := albums.LabelMatch{OurLabel: ours, MBID: t.MBID, Name: t.Name, Likeness: albums.NearName}
 			switch same := mbtool.NameKey(t.Name) == mbtool.NameKey(ours.Name); {
 			case !same && (settled(ours.Name) || settled(t.Name)):
 				continue
-			case settled(ours.Name) && !isRecordLabel(t.Name, t.Type):
+			case settled(ours.Name) && !mbtool.IsRecordLabel(t.Name, t.Type):
 				m.Likeness = albums.OtherKind
 			case settled(ours.Name):
 				m.Likeness = albums.SameName
@@ -81,14 +62,10 @@ func (l *ourLabels) match(theirs []mbdump.Label) map[string][]albums.LabelMatch 
 	return out
 }
 
-// notRecordLabels are the kinds of MusicBrainz label that release nothing under
-// their own name.
-var notRecordLabels = []string{"Distributor", "Holding", "Publisher", "Rights Society", "Manufacturer", "Creative Agency", "Broadcaster", "Bootleg Production"}
-
 // isRealLabel reports whether a label could have a page: it is a record label, and
 // not an artist's own name on a self-release.
 func isRealLabel(l mbdump.PressingLabel, isActName func(string) bool) bool {
-	return l.MBID != "" && isRecordLabel(l.Name, l.Type) && !isActName(l.Name)
+	return l.MBID != "" && mbtool.IsRecordLabel(l.Name, l.Type) && !isActName(l.Name)
 }
 
 // labelOf reads the labels of an album's pressings that count.

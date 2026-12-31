@@ -17,7 +17,7 @@ import (
 )
 
 // SortedKeys gives the keys of m in order.
-func SortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
+func SortedKeys[K cmp.Ordered, V any](m map[K]V) []K { return slices.Sorted(maps.Keys(m)) }
 
 // CheckOutPath refuses, before any work, a path that exists or whose directory
 // does not.
