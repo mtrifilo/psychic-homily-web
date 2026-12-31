@@ -69,7 +69,7 @@ func CheckPageLink(field, value string) error {
 		return err
 	}
 	if account, ok := PageAccount(value); !ok || field != Website && account.Platform == "" {
-		return fmt.Errorf("%s is the page of nobody", value)
+		return fmt.Errorf("%q is the page of nobody", value)
 	}
 	return nil
 }

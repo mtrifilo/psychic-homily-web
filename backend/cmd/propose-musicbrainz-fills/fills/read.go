@@ -62,7 +62,7 @@ func (r *Report) validate() error {
 			}
 			account, _ := PageAccount(l.Value)
 			if other, twice := byAccount[account]; twice && other != e.ArtistID {
-				return fmt.Errorf("%s is proposed for the artists %d and %d", l.Value, other, e.ArtistID)
+				return fmt.Errorf("%q is proposed for the artists %d and %d", l.Value, other, e.ArtistID)
 			}
 			byAccount[account] = e.ArtistID
 		}

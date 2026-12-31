@@ -41,9 +41,12 @@
 // is a group to count by. A value is replaced only while the artist has that name
 // and the value is still the one before. What is listed of one artist's place goes
 // together or not at all, and what is not listed of it stays as it is stored now.
-// A new country needs the state too where one is stored. A link that another of our
-// artists has is refused. No report and no download is read. An album player and a
-// photo that came from the old link stay; the dry run names those artists.
+// Where a state is stored, a new country needs the state too, with the same value
+// before and after if it stays. No value can be emptied. A link that another of our
+// artists has is refused, also where the same list gives that artist another one:
+// run the list again after that, and undo the later run first. Two artists cannot
+// swap their links. No report and no download is read. An album player and a photo
+// that came from the old link stay; the dry run names those artists.
 //
 // The undo puts back what was there, only where the value is still the one saved,
 // and not a link that another of our artists has got since. It leaves what a job
@@ -66,7 +69,7 @@
 //   - No revision and no audit entry is written: those belong to a user's edit.
 //     The record file is the history.
 //   - A new Bandcamp link makes the API ask Bandcamp for an album to play. This
-//     does not, so the artist's page shows the link and no player.
+//     does not, so an artist without a player gets the link and no player.
 //
 // What the server's own jobs do with the values:
 //
@@ -444,15 +447,18 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
   No page is refreshed at once: each shows the change when its cached copy has expired, an hour at most.
 `, len(pages))
 	if p.Kind == mbtool.KindUndo {
-		fmt.Fprint(out, "  A photo or a city that a job made from one of these values stays.\n\n")
-		return nil
+		fmt.Fprint(out, "  A photo or a city that a job made from one of these values stays.\n")
+		if !slices.ContainsFunc(p.Changes, func(c change) bool { return !c.After.blank() }) {
+			fmt.Fprintln(out)
+			return nil
+		}
 	}
 	if p.Kind == mbtool.KindCorrect {
 		if err := printLeftBehind(out, tx, p); err != nil {
 			return err
 		}
 	}
-	places := artistsOf(p.Changes, func(c change) bool { return c.Field == placeField })
+	places := artistsOf(p.Changes, func(c change) bool { return c.Field == placeField && !c.After.blank() })
 	inMetro := artistsOf(p.Changes, func(c change) bool { return c.Field == placeField && c.After["metro"] != nil })
 	var recent int64
 	if len(places) > 0 {

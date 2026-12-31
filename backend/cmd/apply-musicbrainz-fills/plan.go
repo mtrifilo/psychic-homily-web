@@ -55,7 +55,7 @@ const (
 	skipFilled       = "it has another value now"
 	skipInUse        = "another of our artists has the link"
 	skipNotJudged    = "it no longer has the value that the list gives as the one before"
-	skipOldState     = "the list replaces the country, and does not name the state that is stored"
+	skipOldState     = "the list replaces the country, and does not say whether the stored state stays"
 	skipRemoved      = "somebody removed a value there by an edit"
 	skipChanged      = "it was changed since the save, and stays"
 	skipEmpty        = "it is empty now"

@@ -20,7 +20,8 @@ type correction struct {
 	Name     string `json:"name"`
 	// Field is a link field, or one of city, state and country.
 	Field string `json:"field"`
-	// Before is what the value was when it was judged, or null for an empty one.
+	// Before is what the value was when it was judged, or null for an empty one. A
+	// part of a place can have the same After: it was judged too, and stays.
 	Before *string `json:"before"`
 	After  string  `json:"after"`
 	// Part is the list's own grouping, which the output counts by.
@@ -97,6 +98,11 @@ func groupCorrections(list []correction) ([]replacement, error) {
 		}
 		out[at].before[c.Field], out[at].after[c.Field] = c.Before, &c.After
 	}
+	for _, r := range out {
+		if r.before.same(r.after) {
+			return nil, fmt.Errorf("artist %d, %s: every value stays the same", r.artistID, r.field)
+		}
+	}
 	return out, nil
 }
 
@@ -109,8 +115,6 @@ func (c correction) check() error {
 		return fmt.Errorf("the new value %q is empty or has space around it", c.After)
 	case c.Before != nil && strings.TrimSpace(*c.Before) == "":
 		return errors.New("the value before is blank; write null for an empty one")
-	case c.Before != nil && *c.Before == c.After:
-		return errors.New("the value stays the same")
 	}
 	switch c.Field {
 	case "city":
@@ -136,6 +140,15 @@ func (c correction) check() error {
 func planCorrections(replacements []replacement, now stored) plan {
 	p := plan{Kind: mbtool.KindCorrect}
 	g := geo.Default()
+	replaced := map[mbtool.Account][]uint{}
+	for _, r := range replacements {
+		if r.field == placeField {
+			continue
+		}
+		if page, ok := fills.PageAccount(shared.DerefOrEmpty(r.before[r.field])); ok {
+			replaced[page] = append(replaced[page], r.artistID)
+		}
+	}
 	for _, r := range replacements {
 		s := skip{ArtistID: r.artistID, Name: r.name, Field: r.field}
 		artist, exists := now.byID[r.artistID]
@@ -158,6 +171,9 @@ func planCorrections(replacements []replacement, now stored) plan {
 		default:
 			if others := now.othersHolding(r.account, r.artistID); len(others) > 0 && r.field != placeField {
 				s.Reason, s.Detail = skipInUse, fmt.Sprintf("%s: %s", after, others[0].describe())
+				if slices.Contains(replaced[r.account], others[0].ID) {
+					s.Detail += ", which this list gives another link; when that is written, run the list again"
+				}
 			}
 		}
 		if s.Reason != "" {
@@ -174,8 +190,8 @@ func planCorrections(replacements []replacement, now stored) plan {
 }
 
 // leavesState reports whether the country is replaced while a state is stored
-// that the list does not name. It is one of the old country, and we would read
-// the country, and the metro, from it.
+// that the list does not name. It can be one of the old country, and we would go
+// on reading a country, and a metro, from it.
 func (r replacement) leavesState(stored values) bool {
 	_, country := r.after["country"]
 	_, state := r.after["state"]

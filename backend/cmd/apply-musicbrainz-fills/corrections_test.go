@@ -27,7 +27,7 @@ func TestReadCorrections_Refuses(t *testing.T) {
 		"names no artist":                    with(func(c *correction) { c.Name = "" }),
 		"is empty or has space":              with(func(c *correction) { c.After = "" }),
 		"write null for an empty one":        with(func(c *correction) { c.Before = ptr("") }),
-		"the value stays the same":           with(func(c *correction) { c.Before = &c.After }),
+		"every value stays the same":         with(func(c *correction) { c.Before = &c.After }),
 		"is no link field":                   with(func(c *correction) { c.Field = "name" }),
 		"a query or a fragment":              with(func(c *correction) { c.After += "?hl=en" }),
 		"is the page of nobody":              with(func(c *correction) { c.After = "https://instagram.com/p/abc" }),
@@ -131,11 +131,63 @@ func (s *ApplySuite) TestCorrections() {
 	s.True(strings.HasPrefix(digest, "undo2-skip1-"), digest)
 	s.Contains(out, fmt.Sprintf(`"Both", bandcamp ("https://wrong.bandcamp.com": artist %d, "Owner")`, owner))
 	s.Contains(out, `"Moved", place: "Chicago, IL, United States" -> "Chicago, United Kingdom"`)
+	s.Contains(out, "artists that get a place: 1, of them in a US metro, so on its scene page: 0\n")
 	s.Require().NoError(s.db.Exec("DELETE FROM artists WHERE id = ?", owner).Error)
 	_, digest = s.dryRun(undo)
 	_, err = s.run(s.confirmed(undo, digest))
 	s.Require().NoError(err)
 	s.Equal(before, s.all(), "every value is as it was stored")
+}
+
+func (s *ApplySuite) TestCorrections_OnlyTheExactValue() {
+	var list []correction
+	for name, stored := range map[string]string{"Slash": "https://sun.example/a/", "Case": "https://sun.example/A", "Space": "https://sun.example/a "} {
+		id := s.artist(name, "", func(a *catalogm.Artist) { a.Social.Website = &stored })
+		list = append(list, correction{ArtistID: id, Name: name, Field: "website", Before: ptr("https://sun.example/a"), After: "https://" + strings.ToLower(name) + ".example"})
+	}
+	out, digest := s.dryRun(options{correctionsPath: writeJSON(s.T(), list)})
+	s.True(strings.HasPrefix(digest, "correct0-skip3-"), digest)
+	s.Contains(out, skipNotJudged+": 3\n")
+}
+
+func (s *ApplySuite) TestCorrections_AStateThatStays() {
+	durham := s.artist("Durham", "", func(a *catalogm.Artist) {
+		a.City, a.State, a.Country = ptr("Durham"), ptr("NC"), ptr("United Kingdom")
+	})
+	country := correction{ArtistID: durham, Name: "Durham", Field: "country", Before: ptr("United Kingdom"), After: "United States"}
+	state := correction{ArtistID: durham, Name: "Durham", Field: "state", Before: ptr("NC"), After: "NC"}
+	out, _ := s.dryRun(options{correctionsPath: writeJSON(s.T(), []correction{country})})
+	s.Contains(out, skipOldState+": 1\n")
+
+	opts := options{correctionsPath: writeJSON(s.T(), []correction{country, state})}
+	_, digest := s.dryRun(opts)
+	_, err := s.run(s.confirmed(opts, digest))
+	s.Require().NoError(err)
+	a := s.get(durham)
+	s.Equal([]string{"Durham", "NC", "United States"}, []string{*a.City, *a.State, *a.Country})
+	s.NotNil(a.Metro)
+}
+
+// One run takes the link from the artist that has it wrongly, the next gives it on.
+func (s *ApplySuite) TestCorrections_ALinkThatMovesOn() {
+	site := func(name string) *string { return ptr("https://" + name + ".example") }
+	website := func(name string) func(*catalogm.Artist) {
+		return func(a *catalogm.Artist) { a.Social.Website = site(name) }
+	}
+	wrong, right := s.artist("Wrong", "", website("x")), s.artist("Right", "", website("w"))
+	opts := options{correctionsPath: writeJSON(s.T(), []correction{
+		{ArtistID: wrong, Name: "Wrong", Field: "website", Before: site("x"), After: *site("y")},
+		{ArtistID: right, Name: "Right", Field: "website", Before: site("w"), After: *site("x")},
+	})}
+	out, digest := s.dryRun(opts)
+	s.True(strings.HasPrefix(digest, "correct1-skip1-"), digest)
+	s.Contains(out, fmt.Sprintf(`artist %d, "Wrong", which this list gives another link; when that is written, run the list again`, wrong))
+	_, err := s.run(s.confirmed(opts, digest))
+	s.Require().NoError(err)
+	_, digest = s.dryRun(opts)
+	_, err = s.run(s.confirmed(opts, digest))
+	s.Require().NoError(err)
+	s.Equal([]string{"https://y.example", "https://x.example"}, []string{*s.get(wrong).Social.Website, *s.get(right).Social.Website})
 }
 
 // What keeps a report from ever replacing a value, whatever the plan says.
