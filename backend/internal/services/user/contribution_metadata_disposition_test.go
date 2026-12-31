@@ -719,7 +719,8 @@ func TestEveryReportActionIsClassifiedForProfiles(t *testing.T) {
 		t.Errorf("%s: %q concerns a report and nobody decided whether profiles may list it. "+
 			"A decision on a report goes in contributionAdminHistoryOnlyActions, spelled out "+
 			"as a whole literal. An action of the person who filed the report is admitted in "+
-			"unclassifiedReportActions, which accepts one %q write site.",
+			"unclassifiedReportActions, which accepts one %q write site; with "+
+			"two of them, look at both, since the one named here may be the filing.",
 			w.position, w.action, filedReportPrefix)
 	}
 }

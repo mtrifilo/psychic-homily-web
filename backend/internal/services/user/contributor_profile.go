@@ -369,9 +369,10 @@ func (s *ContributorProfileService) UpdatePrivacySettings(userID uint, settings 
 // for every viewer.
 //
 // The counts therefore differ per caller, and nothing about this response may be
-// cached across credentials. An admin's totals leave out no gated entity, only
+// cached across credentials. An admin's totals leave out no show for its
+// status. They do leave out other people's private collections,
 // contributionAdminHistoryOnlyActions and reports_resolved. THE PROFILE OWNER'S
-// LEAVE OUT MORE: a moderator reading their own profile loses the approve_show
+// LEAVE OUT SHOWS TOO: a moderator reading their own profile loses the approve_show
 // and reject_show rows naming shows they did not submit, and any tag vote on a
 // collection they can no longer see. The alternative is a per-caller special
 // case on a count whose whole purpose is to be the same rule the timeline
