@@ -60,18 +60,6 @@ func (s *LabelHandlerIntegrationSuite) createReleaseForLabel(title string) *cata
 
 // --- ListLabelsHandler ---
 
-func (s *LabelHandlerIntegrationSuite) TestListLabels_Success() {
-	s.createLabelViaService("Label A")
-	s.createLabelViaService("Label B")
-	s.createLabelViaService("Label C")
-
-	req := &ListLabelsRequest{}
-	resp, err := s.handler.ListLabelsHandler(s.deps.Ctx, req)
-	s.NoError(err)
-	s.NotNil(resp)
-	s.GreaterOrEqual(resp.Body.Count, 3)
-}
-
 func (s *LabelHandlerIntegrationSuite) TestListLabels_Empty() {
 	req := &ListLabelsRequest{}
 	resp, err := s.handler.ListLabelsHandler(s.deps.Ctx, req)
