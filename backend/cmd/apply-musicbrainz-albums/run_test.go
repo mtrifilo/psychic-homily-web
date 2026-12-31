@@ -302,6 +302,32 @@ func (s *ApplySuite) TestNothingIsAnnouncedWithTheAlertsOff() {
 	s.Empty(s.flush(fan))
 }
 
+// An album that MusicBrainz credits to an artist whom we lack too has one artist
+// here, and is no signing of that artist.
+func (s *ApplySuite) TestAnAlbumWithAnArtistWeLackIsNoSigning() {
+	sacred := s.label("Sacred")
+	s.Require().NoError(s.db.Exec("UPDATE labels SET back_catalogue_checked_on = current_date WHERE id = ?", sacred.LabelID).Error)
+	reader, on := s.follower(), true
+	s.Require().NoError(s.db.Exec("INSERT INTO user_bookmarks (user_id, entity_type, entity_id, action) VALUES (?, 'label', ?, 'follow')", reader, sacred.LabelID).Error)
+	s.Require().NoError(user.NewUserService(s.db).SetAccountAlertDefaults(reader, authm.AccountAlertDefaultsUpdate{LabelRoundup: &on}))
+	joint := s.propose("Joint", soon(), s.artist("Sun", 1))
+	joint.NotOurs = []albums.Stranger{{MBID: artistID(600), Name: "Newcomer", CreditedAs: "Newcomer"}}
+	joint.Label = albums.Label{State: albums.OneLabel, Proposed: sacred}
+	s.propose("Alone", soon(), s.artist("Moon", 2)).Label = albums.Label{State: albums.OneLabel, Proposed: sacred}
+	s.apply(s.options())
+
+	svc := notification.NewNotificationFilterService(s.db, nil, "secret", "http://localhost:3000", "http://localhost:8080")
+	s.Equal(1, svc.FlushLabelDigests(context.Background(), 50, 0, 0))
+	entries, err := svc.GetUserNotifications(contracts.ShowViewer{UserID: reader}, 50, 0)
+	s.Require().NoError(err)
+	s.Require().Len(entries, 1)
+	signings := map[string]bool{}
+	for _, r := range entries[0].AlertLabels[0].Releases {
+		signings[r.Title] = r.Signing
+	}
+	s.Equal(map[string]bool{"Joint": false, "Alone": true}, signings)
+}
+
 func (s *ApplySuite) TestLabelFollowersWhoTurnedItOnAreToldOfNewAlbums() {
 	sun, sacred := s.artist("Sun", 1), s.label("Sacred")
 	on := true
@@ -325,7 +351,7 @@ func (s *ApplySuite) TestLabelFollowersWhoTurnedItOnAreToldOfNewAlbums() {
 	s.Require().NoError(os.Unsetenv("DISABLE_LABEL_RELEASE_ALERTS"))
 	out, digest := s.dryRun(opts)
 	s.NotEqual(off, digest, "a plan reviewed with the label roundup off is another one")
-	s.Contains(out, "Weekly roundup of followed labels: 1 albums go in it. At most 2 followers get them: only those who turned that roundup on.")
+	s.Contains(out, "Weekly roundup of followed labels: 1 album labels go in it. At most 2 followers get them: only those who turned that roundup on.")
 	record := s.apply(opts)
 	opts.era = albums.Older
 	s.apply(opts)

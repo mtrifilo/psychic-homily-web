@@ -988,8 +988,9 @@ var contributionMetadataKeys = map[string][]string{
 	"tier_demotion":        nil,
 
 	// entity_edit_audit_logs, whose rows enter the union with a synthesised
-	// "edit_<entity_type>" action and their metadata intact. Four writers pass
-	// none; admin_scenes.go records which field it cleared.
+	// "edit_<entity_type>" action and their metadata intact. Three writers pass
+	// none; admin_scenes.go records which field it cleared, and label.go the back
+	// catalogue date, which no public answer may carry.
 	"edit_artist":   nil,
 	"edit_festival": nil,
 	"edit_label":    nil,

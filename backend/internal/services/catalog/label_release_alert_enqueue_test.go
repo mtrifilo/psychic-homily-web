@@ -92,8 +92,8 @@ func (suite *LabelServiceIntegrationTestSuite) TestLabelAccrual_OncePerLabelAndR
 }
 
 // A label that was on the release before anything accrued (every label saved
-// before the table existed, and those of apply-musicbrainz-labels) is not news
-// when somebody adds it again.
+// before the table existed, and those that apply-musicbrainz-labels saved without
+// their being news) is not news when somebody adds it again.
 func (suite *LabelServiceIntegrationTestSuite) TestLabelAccrual_ALinkThatIsThereAlreadyIsNoNews() {
 	label, editor := suite.createTestLabel("Sacred"), suite.createTestEditor()
 	day, number := time.Now().UTC().Format(time.DateOnly), "S1"

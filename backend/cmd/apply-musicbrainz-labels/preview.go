@@ -29,6 +29,9 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan, newFromYear int) error
 		return err
 	}
 	if p.Kind == mbtool.KindUndo {
+		if err := printTold(out, tx, string(doc)); err != nil {
+			return err
+		}
 		fmt.Fprint(out, "Not listed for an undo: the notification filters that match fewer artists again, and the albums where the one label that lists show changes or goes.\n\n")
 		return nil
 	}
@@ -38,11 +41,31 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan, newFromYear int) error
 			fresh[c.ReleaseID] = true
 		}
 	}
-	fmt.Fprintf(out, "Alerts about an album: none, also not for the %d albums from %d or later. No album is added to a roundup of new releases, neither that of followed artists nor that of followed labels.\n", len(fresh), newFromYear)
+	fmt.Fprintf(out, "Albums from %d or later: %d. None goes in the weekly roundup of followed artists.\n", newFromYear, len(fresh))
+	labelOf := []uint{}
+	for _, c := range p.news() {
+		labelOf = append(labelOf, c.LabelID)
+	}
+	if err := mbtool.PrintLabelReach(out, tx, labelOf); err != nil {
+		return err
+	}
 	if err := printFilters(out, tx, string(doc)); err != nil {
 		return err
 	}
 	return printFirstLabels(out, tx, string(doc))
+}
+
+// printTold says how many of the album labels to remove the roundup of followed
+// labels has.
+func printTold(out *bytes.Buffer, tx *gorm.DB, changes string) error {
+	var n struct{ Waiting, Told int }
+	if err := tx.Raw(`
+SELECT count(*) FILTER (WHERE b.dispatched_at IS NULL) AS waiting, count(*) FILTER (WHERE b.dispatched_at IS NOT NULL) AS told
+FROM `+rowsOfPlan+` JOIN label_release_alert_batch b ON b.release_id = v.release_id AND b.label_id = v.label_id`, changes).Scan(&n).Error; err != nil {
+		return fmt.Errorf("reading the roundup of followed labels: %w", err)
+	}
+	fmt.Fprintf(out, "In a weekly roundup of followed labels that was not sent yet, and leave it: %d. In one that was sent, and disappear from it: %d.\n", n.Waiting, n.Told)
+	return nil
 }
 
 // printFilters counts the notification filters on labels that match an artist only

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
 	"gorm.io/gorm"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
@@ -25,6 +26,9 @@ type MusicBrainzAlbum struct {
 	ReleaseDate *string
 	ReleaseYear *int
 	Artists     []contracts.CreateReleaseArtistEntry
+	// OtherArtists says that it is credited to artists whom we lack too, so that the
+	// label roundup does not take it for one of Artists alone.
+	OtherArtists bool
 	// LabelID is its label of ours, or nil.
 	LabelID *uint
 	// Announce puts it in the weekly roundup of the artists' followers.
@@ -36,23 +40,13 @@ type MusicBrainzAlbum struct {
 // Announceable reports whether the album is news at now for the followers of its
 // artists, which it never is with the release alerts switched off.
 func (a MusicBrainzAlbum) Announceable(now time.Time) bool {
-	return artistReleaseAlertsEnabled() && a.isNews(now)
+	return artistReleaseAlertsEnabled() && dayIsNews(a.ReleaseDate, now)
 }
 
 // AnnounceableToLabel reports whether the album is news at now for the followers of
 // its label, which it never is with the label roundup switched off.
 func (a MusicBrainzAlbum) AnnounceableToLabel(now time.Time) bool {
-	return a.LabelID != nil && labelReleaseAlertsEnabled() && a.isNews(now)
-}
-
-// isNews needs the album's day: by a year alone, ReleaseAnnounceable would call it
-// new for all of that year.
-func (a MusicBrainzAlbum) isNews(now time.Time) bool {
-	if a.ReleaseDate == nil {
-		return false
-	}
-	is, _ := catalogm.ReleaseAnnounceable(&catalogm.Release{ReleaseDate: a.ReleaseDate, ReleaseYear: a.ReleaseYear}, now)
-	return is
+	return a.LabelID != nil && LabelIsNews(a.ReleaseDate, now)
 }
 
 // insertBatch is how many rows one statement inserts.
@@ -82,6 +76,7 @@ func CreateMusicBrainzAlbumsTx(tx *gorm.DB, albums []MusicBrainzAlbum) error {
 	var credits, news []catalogm.ArtistRelease
 	var labels, labelNews []catalogm.ReleaseLabel
 	var sources []catalogm.ReleaseLabelAssertion
+	var incomplete []uint
 	for i, album := range albums {
 		release := newRelease(&contracts.CreateReleaseRequest{Title: album.Title, ReleaseType: string(album.Type), ReleaseYear: album.ReleaseYear, ReleaseDate: album.ReleaseDate},
 			slugs[i], catalogm.ConnectionFactSourceMusicBrainz)
@@ -97,6 +92,9 @@ func CreateMusicBrainzAlbumsTx(tx *gorm.DB, albums []MusicBrainzAlbum) error {
 			labels = append(labels, link)
 			if album.AnnounceToLabel {
 				labelNews = append(labelNews, link)
+				if album.OtherArtists {
+					incomplete = append(incomplete, album.ReleaseID)
+				}
 			}
 			sources = append(sources, catalogm.ReleaseLabelAssertion{ReleaseID: album.ReleaseID, LabelID: *album.LabelID, Source: catalogm.ConnectionFactSourceMusicBrainz})
 		}
@@ -121,8 +119,12 @@ func CreateMusicBrainzAlbumsTx(tx *gorm.DB, albums []MusicBrainzAlbum) error {
 		}
 	}
 	if len(labelNews) > 0 {
-		if err := accrueLabelReleases(tx, labelNews, time.Now()); err != nil {
+		if err := AccrueLabelReleases(tx, labelNews, time.Now()); err != nil {
 			return fmt.Errorf("failed to put releases in the label roundup: %w", err)
+		}
+		// The releases are new, so these are the rows that were just put in.
+		if err := tx.Exec("UPDATE label_release_alert_batch SET credits_incomplete = TRUE WHERE release_id = ANY(?)", pq.Array(incomplete)).Error; err != nil {
+			return fmt.Errorf("failed to note the artists that the label roundup lacks: %w", err)
 		}
 	}
 	return nil

@@ -44,6 +44,8 @@ type UpdateLabelRequest struct {
 	SoundCloud  *string `json:"soundcloud"`
 	Bandcamp    *string `json:"bandcamp"`
 	Website     *string `json:"website"`
+	// BackCatalogueCheckedOn is a day as YYYY-MM-DD, or "" to take it back.
+	BackCatalogueCheckedOn *string `json:"back_catalogue_checked_on"`
 }
 
 // LabelDetailResponse represents the label data returned to clients
@@ -63,6 +65,9 @@ type LabelDetailResponse struct {
 	ReleaseCount int            `json:"release_count"`
 	CreatedAt    time.Time      `json:"created_at"`
 	UpdatedAt    time.Time      `json:"updated_at"`
+	// BackCatalogueCheckedOn is filled by UpdateLabel alone, whose answer only an
+	// admin gets. The public reads of a label leave it out.
+	BackCatalogueCheckedOn *string `json:"back_catalogue_checked_on,omitempty" doc:"YYYY-MM-DD. Only in the answer to an admin's update of the label, and absent while it is not set."`
 }
 
 // LabelListResponse represents a label in list views.

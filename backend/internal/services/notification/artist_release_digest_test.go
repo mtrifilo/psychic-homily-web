@@ -186,13 +186,17 @@ func (s *NotificationFilterSuite) createRelease(title string, date *string, year
 	for _, id := range artistIDs {
 		entries = append(entries, contracts.CreateReleaseArtistEntry{ArtistID: id, Role: "main"})
 	}
-	created, err := catalog.NewReleaseService(s.db).CreateRelease(&contracts.CreateReleaseRequest{
+	return s.createReleaseFrom(contracts.CreateReleaseRequest{
 		Title:       title,
 		ReleaseType: "lp",
 		ReleaseDate: date,
 		ReleaseYear: year,
 		Artists:     entries,
 	})
+}
+
+func (s *NotificationFilterSuite) createReleaseFrom(req contracts.CreateReleaseRequest) uint {
+	created, err := catalog.NewReleaseService(s.db).CreateRelease(&req)
 	s.Require().NoError(err)
 	return created.ID
 }

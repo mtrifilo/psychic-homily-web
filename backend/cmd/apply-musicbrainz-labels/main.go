@@ -18,7 +18,8 @@
 // report did not name: a choice of the rule is not enough.
 //
 // It adds rows to release_labels, each with a row in release_label_assertions that
-// names MusicBrainz as the source. It changes no other row and never writes to
+// names MusicBrainz as the source, and for those that are news one in
+// label_release_alert_batch. It changes no other row and never writes to
 // artist_labels. The catalog number stays empty: the one in the report is of a
 // single pressing.
 //
@@ -49,10 +50,16 @@
 //     label. When it is too long then, it loses the sentence on where to listen. That
 //     of a label's page has its number of albums. The search of the site goes by
 //     titles and artists.
-//   - Nobody is told of the album. The weekly roundup of followed artists goes by new
-//     albums, and that of followed labels has only what the writer of a label puts in
-//     label_release_alert_batch, which this command does not. That is for good: a
-//     label that is here already is not news when an editor adds it again.
+//   - The weekly roundup of followed labels gets the albums that
+//     catalog.ReleaseAnnounceable calls new and whose day is known, for the
+//     followers who turned it on. An album with a year or a month alone never goes
+//     in, nor an old one, however many are saved, nor one that a roundup told before.
+//     The plan names them. DISABLE_LABEL_RELEASE_ALERTS=1 in --env or the shell keeps
+//     all out; the digest tells the two plans apart. A label that was saved without
+//     being news then is not news when an editor adds it again.
+//   - An undo takes them out of the roundup that was not sent yet, and one that was
+//     sent no longer names them.
+//   - The weekly roundup of followed artists goes by new albums and gets nothing.
 //   - A notification filter on a label matches a show when an artist on it has an
 //     album on the label, so it matches later shows of more artists. The dry run
 //     counts those filters.
@@ -277,7 +284,11 @@ func printPlan(out *bytes.Buffer, p plan) {
 	}
 	fmt.Fprintf(out, "To %s: %d album labels, of %d labels on %d albums\n", verb, len(p.Changes), len(labels), len(albums))
 	for _, c := range p.Changes {
-		fmt.Fprintf(out, "  %s, %s\n", c, c.Group)
+		roundup := ""
+		if c.LabelRoundup && p.Kind == mbtool.KindSave {
+			roundup = ", in the label roundup"
+		}
+		fmt.Fprintf(out, "  %s, %s%s\n", c, c.Group, roundup)
 	}
 	fmt.Fprintf(out, "\nSkipped: %d\n", len(p.Skips))
 	for _, s := range p.Skips {

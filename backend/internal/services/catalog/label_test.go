@@ -473,6 +473,34 @@ func (suite *LabelServiceIntegrationTestSuite) TestUpdateLabel_NotFound() {
 	suite.Equal(apperrors.CodeLabelNotFound, labelErr.Code)
 }
 
+// The day on which the back catalogue was checked is ours: the answer to the update
+// has it, no other read of the label does, and the page's date does not move.
+func (suite *LabelServiceIntegrationTestSuite) TestUpdateLabel_BackCatalogueCheckedOn() {
+	created := suite.createTestLabel("Checked Label")
+	set := func(req contracts.UpdateLabelRequest) *string {
+		resp, err := suite.labelService.UpdateLabel(created.ID, &req)
+		suite.Require().NoError(err)
+		return resp.BackCatalogueCheckedOn
+	}
+	before, err := suite.labelService.GetLabel(created.ID)
+	suite.Require().NoError(err)
+	day, none, city := "2026-12-31", "", "Omaha"
+	suite.Nil(set(contracts.UpdateLabelRequest{}))
+	suite.Equal(&day, set(contracts.UpdateLabelRequest{BackCatalogueCheckedOn: &day}))
+	after, err := suite.labelService.GetLabel(created.ID)
+	suite.Require().NoError(err)
+	suite.Equal(before, after)
+	bySlug, err := suite.labelService.GetLabelBySlug(created.Slug)
+	suite.Require().NoError(err)
+	suite.Nil(bySlug.BackCatalogueCheckedOn)
+
+	suite.Equal(&day, set(contracts.UpdateLabelRequest{City: &city}), "another edit leaves it")
+	edited, err := suite.labelService.GetLabel(created.ID)
+	suite.Require().NoError(err)
+	suite.True(edited.UpdatedAt.After(before.UpdatedAt), "and moves the date of the page")
+	suite.Nil(set(contracts.UpdateLabelRequest{BackCatalogueCheckedOn: &none}))
+}
+
 func (suite *LabelServiceIntegrationTestSuite) TestUpdateLabel_NoChanges() {
 	created := suite.createTestLabel("Stable Label")
 

@@ -10,6 +10,7 @@ import (
 	"github.com/lib/pq"
 
 	authm "psychic-homily-backend/internal/models/auth"
+	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/contracts"
@@ -67,6 +68,11 @@ func (s *NotificationFilterService) deliverLabelDigestWeek(
 ) ([]weeklyBatchMember, error) {
 	members, labelIDs, err := s.loadLabelDigestWeek(week)
 	if err != nil {
+		return nil, err
+	}
+	// After the members were read, so that every one of them is decided. One that
+	// joins the week in between is decided again by the flush that delivers it.
+	if err := s.decideLabelSignings(week); err != nil {
 		return nil, err
 	}
 	readers, err := s.labelDigestReaders(labelIDs)
@@ -128,6 +134,78 @@ func (s *NotificationFilterService) loadLabelDigestWeek(week string) ([]weeklyBa
 	return members, slices.Compact(labelIDs), nil
 }
 
+// decideLabelSignings marks which undelivered members of the week are new signings:
+// the artist's first album or EP on the label, credited to nobody else, on a label
+// whose back catalogue was checked by now. Everything else is a release. It is
+// decided once: a delivered member keeps what it was told as.
+//
+// The artist's other records on the label are all but singles, remixes and demos,
+// which are no albums or EPs. So a live album, a compilation or a type that we do not
+// know rules a signing out, and so does a record that the artist made with others.
+// Which one is first:
+//
+//   - A record that is no news (it was here before, is too old or has no day) comes
+//     first unless its date is certainly later. One without a date always does.
+//   - Of records that are news, one that was told as the signing comes first, and
+//     then one from an earlier week, whatever their dates, since the artist was new on
+//     the label then.
+//   - Within a week it goes by date, a year counting from its January 1, and then by
+//     id, so that exactly one of several is the signing.
+//
+// A delivered record that was told as a release does not come first by being
+// delivered: a week can go out before an earlier one that is retried, and a record
+// can join a week after its members were read. Either would leave no signing at all.
+//
+// Dates are compared as text, since a stored year can be one that no date has.
+func (s *NotificationFilterService) decideLabelSignings(week string) error {
+	err := s.db.Exec(`
+		UPDATE label_release_alert_batch b
+		SET signing = EXISTS (
+			SELECT 1
+			FROM labels l
+			JOIN releases r ON r.id = b.release_id
+			JOIN artist_releases mine ON mine.release_id = r.id AND mine.role = @main
+			CROSS JOIN LATERAL (SELECT
+				COALESCE(to_char(r.release_date, 'YYYY-MM-DD'), lpad(r.release_year::text, 4, '0') || '-01-01') AS earliest,
+				COALESCE(to_char(r.release_date, 'YYYY-MM-DD'), lpad(r.release_year::text, 4, '0') || '-12-31') AS latest) d
+			WHERE l.id = b.label_id
+			  AND l.back_catalogue_checked_on IS NOT NULL
+			  AND NOT b.credits_incomplete
+			  AND r.release_type IN @firsts
+			  AND NOT EXISTS (SELECT 1 FROM artist_releases a
+			                  WHERE a.release_id = r.id AND a.artist_id <> mine.artist_id)
+			  AND NOT EXISTS (
+				SELECT 1
+				FROM artist_releases theirs
+				JOIN release_labels rl ON rl.release_id = theirs.release_id AND rl.label_id = b.label_id
+				JOIN releases other ON other.id = theirs.release_id
+				LEFT JOIN label_release_alert_batch news ON news.label_id = b.label_id AND news.release_id = other.id
+				CROSS JOIN LATERAL (SELECT
+					COALESCE(to_char(other.release_date, 'YYYY-MM-DD'), lpad(other.release_year::text, 4, '0') || '-01-01') AS earliest) o
+				WHERE theirs.artist_id = mine.artist_id
+				  AND theirs.role = @main
+				  AND other.id <> r.id
+				  AND other.release_type NOT IN @noAlbums
+				  AND CASE
+					WHEN news.release_id IS NULL THEN o.earliest IS NULL OR o.earliest <= d.latest
+					WHEN news.dispatched_at IS NOT NULL AND news.signing THEN TRUE
+					WHEN news.alert_week <> b.alert_week THEN news.alert_week < b.alert_week
+					ELSE o.earliest IS NULL OR (o.earliest, other.id) < (d.earliest, r.id)
+				  END)
+		)
+		WHERE b.alert_week = CAST(@week AS date) AND b.dispatched_at IS NULL
+	`, map[string]any{
+		"week":     week,
+		"main":     catalogm.ArtistReleaseRoleMain,
+		"firsts":   []catalogm.ReleaseType{catalogm.ReleaseTypeLP, catalogm.ReleaseTypeEP},
+		"noAlbums": []catalogm.ReleaseType{catalogm.ReleaseTypeSingle, catalogm.ReleaseTypeRemix, catalogm.ReleaseTypeDemo},
+	}).Error
+	if err != nil {
+		return fmt.Errorf("label digest signings of week %s: %w", week, err)
+	}
+	return nil
+}
+
 // labelDigestReaders returns the users who follow any of the labels and have the
 // roundup on.
 func (s *NotificationFilterService) labelDigestReaders(labelIDs []uint) ([]uint, error) {
@@ -168,13 +246,18 @@ func (s *NotificationFilterService) labelDigestReaders(labelIDs []uint) ([]uint,
 const labelDigestListLimit = 100
 
 // enrichLabelDigestNotifications fills AlertLabelCount, AlertReleaseCount,
-// AlertLabels and (for one release) AlertReleaseURL on label_digest rows.
+// AlertSigningCount, AlertLabels and (for one release) AlertReleaseURL on
+// label_digest rows.
 //
 // The members are read live, by the rules of the flush: the release is still on
 // the label and was announceable when it accrued. Of the reader's follows only
 // those made before the row was sent count, so following a label today adds
 // nothing to earlier weeks, while unfollowing one takes it out of them for good: a
 // new follow has a new date.
+//
+// What is a signing was decided at delivery (decideLabelSignings). While the label
+// has no back catalogue date its signings show as releases, and a new date brings
+// back those that were decided, no others.
 //
 // The switch is not looked at: turning the roundup off stops new rows and leaves
 // the delivered ones as they were.
@@ -183,9 +266,11 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 	entries []contracts.NotificationLogEntry,
 ) {
 	type weekRow struct {
-		entry            *contracts.NotificationLogEntry
-		labels, releases map[uint]struct{}
-		listed           int
+		entry                      *contracts.NotificationLogEntry
+		labels, releases, signings map[uint]struct{}
+		// How many entries of each kind the list still takes. Signings go before
+		// releases, so that the list names those that the count says are there.
+		signingRoom, releaseRoom int
 	}
 	// A reader has at most one row per week, by the unique index.
 	rows := map[string]*weekRow{}
@@ -193,7 +278,8 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 	for i := range entries {
 		e := &entries[i]
 		if e.EntityType == notificationm.NotificationEntityLabelDigest && e.AlertBucket != "" {
-			rows[e.AlertBucket] = &weekRow{entry: e, labels: map[uint]struct{}{}, releases: map[uint]struct{}{}}
+			rows[e.AlertBucket] = &weekRow{entry: e, labels: map[uint]struct{}{}, releases: map[uint]struct{}{}, signings: map[uint]struct{}{},
+				signingRoom: labelDigestListLimit, releaseRoom: labelDigestListLimit}
 			weeks = append(weeks, e.AlertBucket)
 		}
 	}
@@ -201,7 +287,7 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 		return
 	}
 
-	var members []struct {
+	type member struct {
 		AlertWeek   string
 		LabelID     uint
 		LabelName   string
@@ -211,14 +297,17 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 		ReleaseSlug *string
 		ReleaseDate *string
 		ReleaseYear *int
+		Signing     bool
 		AccruedAt   time.Time
 		FollowedAt  time.Time
 	}
+	var members []member
 	if err := s.db.Raw(`
 		SELECT to_char(b.alert_week, 'YYYY-MM-DD') AS alert_week,
 		       b.label_id, l.name AS label_name, l.slug AS label_slug,
 		       b.release_id, r.title, r.slug AS release_slug,
 		       to_char(r.release_date, 'YYYY-MM-DD') AS release_date, r.release_year,
+		       b.signing AND l.back_catalogue_checked_on IS NOT NULL AS signing,
 		       b.created_at AS accrued_at, ub.created_at AS followed_at
 		FROM label_release_alert_batch b
 		JOIN releases r ON r.id = b.release_id
@@ -239,18 +328,29 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 		return
 	}
 
+	members = slices.DeleteFunc(members, func(m member) bool {
+		return m.FollowedAt.After(rows[m.AlertWeek].entry.SentAt) || !announceableAsOf(m.AccruedAt, m.ReleaseDate, m.ReleaseYear)
+	})
+	for _, m := range members {
+		row := rows[m.AlertWeek]
+		row.labels[m.LabelID], row.releases[m.ReleaseID] = struct{}{}, struct{}{}
+		if m.Signing {
+			row.signings[m.ReleaseID] = struct{}{}
+			row.releaseRoom--
+		}
+	}
+
 	var listedReleases []uint
 	for _, m := range members {
 		row := rows[m.AlertWeek]
-		e := row.entry
-		if m.FollowedAt.After(e.SentAt) || !announceableAsOf(m.AccruedAt, m.ReleaseDate, m.ReleaseYear) {
+		e, room := row.entry, &row.releaseRoom
+		if m.Signing {
+			room = &row.signingRoom
+		}
+		if *room <= 0 {
 			continue
 		}
-		row.labels[m.LabelID], row.releases[m.ReleaseID] = struct{}{}, struct{}{}
-		if row.listed == labelDigestListLimit {
-			continue
-		}
-		row.listed++
+		*room--
 		listedReleases = append(listedReleases, m.ReleaseID)
 		if n := len(e.AlertLabels); n == 0 || e.AlertLabels[n-1].ID != m.LabelID {
 			e.AlertLabels = append(e.AlertLabels, contracts.AlertLabelItem{
@@ -260,7 +360,7 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 		label.Releases = append(label.Releases, contracts.AlertReleaseItem{
 			ID: m.ReleaseID, Title: m.Title, Artists: []string{},
 			ReleaseDate: m.ReleaseDate, ReleaseYear: m.ReleaseYear,
-			URL: entityPath("releases", m.ReleaseSlug, m.ReleaseID),
+			URL: entityPath("releases", m.ReleaseSlug, m.ReleaseID), Signing: m.Signing,
 		})
 	}
 
@@ -272,7 +372,7 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 	}
 	for _, row := range rows {
 		e := row.entry
-		e.AlertLabelCount, e.AlertReleaseCount = len(row.labels), len(row.releases)
+		e.AlertLabelCount, e.AlertReleaseCount, e.AlertSigningCount = len(row.labels), len(row.releases), len(row.signings)
 		for i := range e.AlertLabels {
 			for j := range e.AlertLabels[i].Releases {
 				release := &e.AlertLabels[i].Releases[j]
