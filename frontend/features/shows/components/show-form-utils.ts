@@ -144,11 +144,16 @@ export function isNameOnly(
   return Boolean(row.name_only) && !row.matched_id
 }
 
+type BillRow = Pick<FormArtist, 'name' | 'name_only' | 'matched_id'>
+
+/** Whether the row is an act that has, or will get, an artist page. */
+function isArtistRow(row: BillRow): boolean {
+  return !isBlankRow(row) && !isNameOnly(row)
+}
+
 /** Whether anyone on the bill has, or will get, an artist page. */
-export function billHasArtist(
-  rows: ReadonlyArray<Pick<FormArtist, 'name' | 'name_only' | 'matched_id'>>
-): boolean {
-  return rows.some(row => !isBlankRow(row) && !isNameOnly(row))
+export function billHasArtist(rows: readonly BillRow[]): boolean {
+  return rows.some(isArtistRow)
 }
 
 /** Artist entry as sent to the show create/update endpoints. */
@@ -169,7 +174,7 @@ export interface ArtistPayload {
  * both keeps older readers of the response working.
  */
 export function toArtistPayloads(artists: FormArtist[]): ArtistPayload[] {
-  return artists.filter(row => billHasArtist([row])).map(artist => ({
+  return artists.filter(isArtistRow).map(artist => ({
     id: artist.matched_id,
     name: artist.name,
     is_headliner: artist.set_type === 'headliner',
@@ -212,23 +217,34 @@ interface NightPayload {
 }
 
 /**
- * What a create says beyond the artists. Every key is left out when it has
- * nothing to say, so a show with only artists sends none of them. The party
- * mark counts only while no artist is on the bill, whatever the form still
- * remembers of the box.
+ * What the form says beyond the artists. The party mark counts only while no
+ * artist is on the bill, whatever the form still remembers of the box.
  */
-export function nightCreateFields(value: FormValues): NightPayload {
-  const textActs = toTextActPayloads(value.artists)
+function nightValues(value: FormValues) {
+  const hasArtist = billHasArtist(value.artists)
   return {
-    text_acts: textActs.length > 0 ? textActs : undefined,
-    night_kind: value.night_kind.trim() || undefined,
-    is_party_night:
-      (value.is_party_night && !billHasArtist(value.artists)) || undefined,
+    hasArtist,
+    textActs: toTextActPayloads(value.artists),
+    nightKind: value.night_kind.trim(),
+    party: value.is_party_night && !hasArtist,
   }
 }
 
 /**
- * The same for an edit, where an omitted key leaves the stored value. The text
+ * {@link nightValues} for a create. A key with nothing to say is left out, so a
+ * show with only artists sends none of them.
+ */
+export function nightCreateFields(value: FormValues): NightPayload {
+  const { textActs, nightKind, party } = nightValues(value)
+  return {
+    text_acts: textActs.length > 0 ? textActs : undefined,
+    night_kind: nightKind || undefined,
+    is_party_night: party || undefined,
+  }
+}
+
+/**
+ * {@link nightValues} for an edit, where an omitted key leaves the stored value. The text
  * acts are sent when the show had or has some, and when no artist is left,
  * since the API removes the last artist only beside them. A mark on a show that
  * now has an artist is taken off, so removing the artist later does not bring
@@ -238,10 +254,7 @@ export function nightUpdateFields(
   value: FormValues,
   stored: ShowResponse
 ): NightPayload {
-  const textActs = toTextActPayloads(value.artists)
-  const hasArtist = billHasArtist(value.artists)
-  const nightKind = value.night_kind.trim()
-  const party = value.is_party_night && !hasArtist
+  const { hasArtist, textActs, nightKind, party } = nightValues(value)
   return {
     text_acts:
       textActs.length > 0 || stored.text_acts?.length || !hasArtist

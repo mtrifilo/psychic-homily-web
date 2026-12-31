@@ -6,6 +6,7 @@ import { createInvalidateQueries } from '@/lib/queryClient'
 import { showEndpoints } from '@/features/shows/api'
 import { showLogger } from '@/lib/utils/showLogger'
 import { ShowError } from '@/lib/errors'
+import type { components } from '@/types/api'
 import type { SetType, ShowResponse } from '../types'
 
 /**
@@ -27,11 +28,7 @@ interface SubmitArtist {
  * A performer with no artist page. `position` is its 0-based place on the whole
  * bill; omit it to bill the performer after everyone else.
  */
-export interface SubmitTextAct {
-  name: string
-  kind?: string
-  position?: number
-}
+export type SubmitTextAct = components['schemas']['ShowTextActInput']
 
 /**
  * Venue data for show submission

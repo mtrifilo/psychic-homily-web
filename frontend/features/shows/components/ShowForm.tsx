@@ -744,107 +744,112 @@ export function ShowForm({
                   key={_clientId}
                   selector={state => state.values.artists[index]}
                 >
-                  {artist => artist && (
-                    <div className="space-y-2">
-                      <form.Field name={`artists[${index}].name`}>
-                        {field => (
-                          <ArtistInput
-                            field={field}
-                            index={index}
-                            showRemoveButton={artistsField.state.value.length > 1}
-                            onRemove={() => handleRemoveArtist(index)}
-                            onArtistMatch={(artistId) => {
-                              form.setFieldValue(`artists[${index}].matched_id`, artistId)
-                              if (artistId) {
-                                // Clear instagram for matched artists
-                                form.setFieldValue(`artists[${index}].instagram_handle`, undefined)
-                                // A matched artist has a page, so it is never name only
-                                form.setFieldValue(`artists[${index}].name_only`, false)
-                                form.setFieldValue(`artists[${index}].kind`, '')
-                              }
-                            }}
-                          />
-                        )}
-                      </form.Field>
-                      {!artist.matched_id && !isBlankRow(artist) && (
-                        <form.Field name={`artists[${index}].name_only`}>
+                  {artist => {
+                    if (!artist) return null
+                    const isNew = !artist.matched_id && !isBlankRow(artist)
+                    const nameOnly = isNew && isNameOnly(artist)
+                    return (
+                      <div className="space-y-2">
+                        <form.Field name={`artists[${index}].name`}>
                           {field => (
-                            <CheckboxField
-                              id={field.name}
-                              checked={field.state.value ?? false}
-                              onChange={field.handleChange}
-                              label="Name only, no artist page"
-                              description="For a DJ, host, comedian or similar. An artist page is for a musical artist who releases music and plays live. The name shows as plain text, with no link."
-                            />
-                          )}
-                        </form.Field>
-                      )}
-                      {isNameOnly(artist) && !isBlankRow(artist) && (
-                        <form.Field name={`artists[${index}].kind`}>
-                          {field => (
-                            <FormField
+                            <ArtistInput
                               field={field}
-                              label="Kind (optional)"
-                              placeholder="DJ set, comedy, host"
-                              description="The source's own word. Leave blank if it gives none."
-                              maxLength={KIND_MAX_LENGTH}
-                            />
-                          )}
-                        </form.Field>
-                      )}
-                      {/* Bill role. Shown for every artist, in every editor: the
-                          slot an act played is a curated fact somebody has to
-                          state, and it is never inferred from row order. Leaving
-                          it on the default says "slot unknown", which is the
-                          honest answer when nobody knows. A name-only act has no
-                          role to store, so it has no selector; its row keeps the
-                          value for when the box is unticked. */}
-                      {(!isNameOnly(artist) || isBlankRow(artist)) && (
-                        <form.Field name={`artists[${index}].set_type`}>
-                          {field => (
-                            <div className="space-y-2">
-                              <Label htmlFor={field.name}>
-                                Bill role {index + 1}
-                              </Label>
-                              <Select
-                                value={field.state.value}
-                                onValueChange={value =>
-                                  field.handleChange(toSetType(value))
+                              index={index}
+                              showRemoveButton={artistsField.state.value.length > 1}
+                              onRemove={() => handleRemoveArtist(index)}
+                              onArtistMatch={(artistId) => {
+                                form.setFieldValue(`artists[${index}].matched_id`, artistId)
+                                if (artistId) {
+                                  // Clear instagram for matched artists
+                                  form.setFieldValue(`artists[${index}].instagram_handle`, undefined)
+                                  // A matched artist has a page, so it is never name only
+                                  form.setFieldValue(`artists[${index}].name_only`, false)
+                                  form.setFieldValue(`artists[${index}].kind`, '')
                                 }
-                              >
-                                {/* Named by the visible <Label> alone. An extra
-                                    aria-label would override it with text the user
-                                    cannot see, breaking WCAG 2.5.3 (Label in Name)
-                                    for anyone driving this by voice. */}
-                                <SelectTrigger id={field.name} className="w-full">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {SET_TYPE_OPTIONS.map(option => (
-                                    <SelectItem key={option.value} value={option.value}>
-                                      {option.label}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </div>
-                          )}
-                        </form.Field>
-                      )}
-                      {/* Instagram handle input - only for new (unmatched) artists with a name */}
-                      {!artist.matched_id && !artist.name_only && !isBlankRow(artist) && (
-                        <form.Field name={`artists[${index}].instagram_handle`}>
-                          {field => (
-                            <FormField
-                              field={field}
-                              label="Instagram Handle (Optional)"
-                              placeholder="@artistname"
+                              }}
                             />
                           )}
                         </form.Field>
-                      )}
-                    </div>
-                  )}
+                        {isNew && (
+                          <form.Field name={`artists[${index}].name_only`}>
+                            {field => (
+                              <CheckboxField
+                                id={field.name}
+                                checked={field.state.value ?? false}
+                                onChange={field.handleChange}
+                                label="Name only, no artist page"
+                                description="For a DJ, host, comedian or similar. An artist page is for a musical artist who releases music and plays live. The name shows as plain text, with no link."
+                              />
+                            )}
+                          </form.Field>
+                        )}
+                        {nameOnly && (
+                          <form.Field name={`artists[${index}].kind`}>
+                            {field => (
+                              <FormField
+                                field={field}
+                                label="Kind (optional)"
+                                placeholder="DJ set, comedy, host"
+                                description="The source's own word. Leave blank if it gives none."
+                                maxLength={KIND_MAX_LENGTH}
+                              />
+                            )}
+                          </form.Field>
+                        )}
+                        {/* Bill role. Shown for every artist, in every editor: the
+                            slot an act played is a curated fact somebody has to
+                            state, and it is never inferred from row order. Leaving
+                            it on the default says "slot unknown", which is the
+                            honest answer when nobody knows. A name-only act has no
+                            role to store, so it has no selector; its row keeps the
+                            value for when the box is unticked. */}
+                        {!nameOnly && (
+                          <form.Field name={`artists[${index}].set_type`}>
+                            {field => (
+                              <div className="space-y-2">
+                                <Label htmlFor={field.name}>
+                                  Bill role {index + 1}
+                                </Label>
+                                <Select
+                                  value={field.state.value}
+                                  onValueChange={value =>
+                                    field.handleChange(toSetType(value))
+                                  }
+                                >
+                                  {/* Named by the visible <Label> alone. An extra
+                                      aria-label would override it with text the user
+                                      cannot see, breaking WCAG 2.5.3 (Label in Name)
+                                      for anyone driving this by voice. */}
+                                  <SelectTrigger id={field.name} className="w-full">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {SET_TYPE_OPTIONS.map(option => (
+                                      <SelectItem key={option.value} value={option.value}>
+                                        {option.label}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            )}
+                          </form.Field>
+                        )}
+                        {/* Instagram handle input - only for new (unmatched) artists with a name */}
+                        {isNew && !nameOnly && (
+                          <form.Field name={`artists[${index}].instagram_handle`}>
+                            {field => (
+                              <FormField
+                                field={field}
+                                label="Instagram Handle (Optional)"
+                                placeholder="@artistname"
+                              />
+                            )}
+                          </form.Field>
+                        )}
+                      </div>
+                    )
+                  }}
                 </form.Subscribe>
               ))}
               <Button
