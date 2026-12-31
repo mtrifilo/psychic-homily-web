@@ -6,10 +6,10 @@ import Link from 'next/link'
 // SceneRooms.tsx and features/scenes/components/index.ts (PSY-1772).
 import { BracketLink } from '@/components/shared/BracketLink'
 import { LoadFailedStatus } from '@/components/shared/LoadFailedStatus'
+import { LoadMoreBracket } from '@/components/shared/LoadMoreBracket'
 import { MusicEmbed } from '@/components/shared/MusicEmbed'
 import { BRACKET_TAP_TARGET_CLASS } from '@/components/shared/showAllLink'
 import { useFocusNewRows } from '@/components/shared/useFocusNewRows'
-import { cn } from '@/lib/utils'
 import { hasRenderableMusic } from '@/lib/musicAvailability'
 import { useSceneArtists } from '../hooks'
 import { rosterUpcomingLine } from '../sceneRosterLine'
@@ -226,7 +226,6 @@ export function SceneRoster({
   const showsWideningControl = isWidening || wideningFailed
 
   const widen = () => {
-    if (isWidening) return
     markRequest()
     setExpanded(true)
     // After a failure `limit` already holds this value unless the roster has
@@ -237,7 +236,7 @@ export function SceneRoster({
 
   const embed = firstPage?.representative_embed
 
-  // The control is offered until the reader takes it, and it names which of the
+  // The control is offered until what it promises is on screen, and it names which of the
   // two things it will do. On a roster that overflows the first page it fetches
   // the rest AND dates them; on one that already fits there is nothing to
   // fetch, so it names the only thing that changes. Both set the same state, so
@@ -300,11 +299,11 @@ export function SceneRoster({
 
       {showsWideningControl && control && (
         <div ref={controlsRef} className="flex flex-col items-start sm:mt-2">
-          <BracketLink
+          <LoadMoreBracket
             label={control.label}
-            onClick={control.onClick}
-            aria-disabled={isWidening || undefined}
-            className={cn(isWidening && 'opacity-50', BRACKET_TAP_TARGET_CLASS)}
+            onPress={control.onClick}
+            isLoading={isWidening}
+            className={BRACKET_TAP_TARGET_CLASS}
           />
           <LoadFailedStatus failed={wideningFailed} className="mt-1 empty:mt-0" />
         </div>

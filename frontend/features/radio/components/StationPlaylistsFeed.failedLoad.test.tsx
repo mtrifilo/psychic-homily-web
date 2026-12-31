@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { deferred } from '@/test/inflightOrdering'
 import { createTestQueryClient, renderWithProviders } from '@/test/utils'
 import { radioQueryKeys } from '../api'
 import type {
@@ -43,21 +44,11 @@ function page(rows: number, total: number): RadioStationEpisodesResponse {
   return { episodes, total } as RadioStationEpisodesResponse
 }
 
-/** Leaves the next read waiting; the returned functions settle it. */
+/** Leaves the next read waiting until the test settles it. */
 function holdNextRead() {
-  let resolve!: (value: RadioStationEpisodesResponse) => void
-  let reject!: (reason: Error) => void
-  mockApiRequest.mockImplementationOnce(
-    () =>
-      new Promise<RadioStationEpisodesResponse>((res, rej) => {
-        resolve = res
-        reject = rej
-      })
-  )
-  return {
-    succeed: (value: RadioStationEpisodesResponse) => resolve(value),
-    fail: () => reject(new Error('down')),
-  }
+  const read = deferred<RadioStationEpisodesResponse>()
+  mockApiRequest.mockReturnValueOnce(read.promise)
+  return read
 }
 
 const more = () => screen.getByRole('button', { name: 'More playlists' })
@@ -92,7 +83,7 @@ describe('StationPlaylistsFeed when a load fails', () => {
     await user.click(control)
     expect(mockApiRequest).toHaveBeenCalledTimes(2)
 
-    second.fail()
+    second.reject(new Error('down'))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(FAILED_FIRST))
     expect(control).toHaveFocus()
 
@@ -125,7 +116,7 @@ describe('StationPlaylistsFeed when a load fails', () => {
     await user.click(control)
     expect(mockApiRequest).toHaveBeenCalledTimes(2)
 
-    first.fail()
+    first.reject(new Error('down'))
     await waitFor(() => expect(status).toHaveTextContent(FAILED_MORE))
     expect(rowCount()).toBe(10)
     expect(screen.getByText('Showing 10 of 45 playlists')).toBeInTheDocument()
@@ -138,7 +129,7 @@ describe('StationPlaylistsFeed when a load fails', () => {
     expect(rowCount()).toBe(10)
     expect(mockApiRequest.mock.lastCall?.[0]).toContain('limit=30')
 
-    retry.succeed(page(30, 45))
+    retry.resolve(page(30, 45))
     await waitFor(() => expect(rowCount()).toBe(30))
     expect(status).toBeEmptyDOMElement()
     expect(screen.getAllByRole('row')[11]).toContainElement(document.activeElement as HTMLElement)

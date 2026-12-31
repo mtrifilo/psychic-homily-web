@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { queryKeys } from '@/lib/queryClient'
+import { deferred } from '@/test/inflightOrdering'
 import { createTestQueryClient, renderWithProviders } from '@/test/utils'
 import type { SceneArtistsResponse, SceneDetail } from '../types'
 
@@ -41,21 +42,11 @@ function roster(rows: number, total: number): SceneArtistsResponse {
   } as SceneArtistsResponse
 }
 
-/** Leaves the next read waiting; the returned functions settle it. */
+/** Leaves the next read waiting until the test settles it. */
 function holdNextRead() {
-  let resolve!: (value: SceneArtistsResponse) => void
-  let reject!: (reason: Error) => void
-  mockApiRequest.mockImplementationOnce(
-    () =>
-      new Promise<SceneArtistsResponse>((res, rej) => {
-        resolve = res
-        reject = rej
-      })
-  )
-  return {
-    succeed: (value: SceneArtistsResponse) => resolve(value),
-    fail: () => reject(new Error('down')),
-  }
+  const read = deferred<SceneArtistsResponse>()
+  mockApiRequest.mockReturnValueOnce(read.promise)
+  return read
 }
 
 const showAll = () => screen.getByRole('button', { name: 'Show all 43 →' })
@@ -82,7 +73,7 @@ describe('SceneRoster when "Show all" fails', () => {
     await user.click(control)
     expect(mockApiRequest).toHaveBeenCalledTimes(2)
 
-    first.fail()
+    first.reject(new Error('down'))
     await waitFor(() => expect(status).toHaveTextContent(FAILED))
     expect(screen.getAllByRole('listitem')).toHaveLength(10)
     expect(screen.getByText('Showing 10 of 43 bands based in Phoenix')).toBeInTheDocument()
@@ -96,7 +87,7 @@ describe('SceneRoster when "Show all" fails', () => {
     expect(control).toHaveFocus()
     expect(mockApiRequest.mock.lastCall?.[0]).toContain('limit=43')
 
-    retry.succeed(roster(43, 43))
+    retry.resolve(roster(43, 43))
     await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(43))
     expect(screen.queryByText(FAILED)).not.toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()

@@ -3,8 +3,9 @@
 import { Fragment, useState } from 'react'
 import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
-import { BracketLink, DenseTable, SectionHeader, formatCount } from '@/components/shared'
+import { DenseTable, SectionHeader, formatCount } from '@/components/shared'
 import { LoadFailedStatus } from '@/components/shared/LoadFailedStatus'
+import { LoadMoreBracket } from '@/components/shared/LoadMoreBracket'
 import { BRACKET_TAP_TARGET_CLASS } from '@/components/shared/showAllLink'
 import { useFocusNewRows } from '@/components/shared/useFocusNewRows'
 import { cn } from '@/lib/utils'
@@ -24,6 +25,10 @@ const LOAD_MORE_STEP = 20
 // The most rows the feed shows (the endpoint's limit cap). A station with more
 // keeps the rest on its shows' own pages, and the line under the table says so.
 const MAX_LIMIT = 100
+
+/** The rows asked for after `presses` of "More playlists". */
+const limitAfter = (presses: number) =>
+  Math.min(INITIAL_LIMIT + presses * LOAD_MORE_STEP, MAX_LIMIT)
 
 interface StationPlaylistsFeedProps {
   station: RadioStationDetail
@@ -45,8 +50,8 @@ interface StationPlaylistsFeedProps {
  * Below `sm` each row stacks, as in the show page's playlist archive.
  */
 export function StationPlaylistsFeed({ station }: StationPlaylistsFeedProps) {
-  const [limit, setLimit] = useState(INITIAL_LIMIT)
-  const [loadedLimit, setLoadedLimit] = useState(INITIAL_LIMIT)
+  const [presses, setPresses] = useState(0)
+  const limit = limitAfter(presses)
   const {
     data: requested,
     isPlaceholderData: isLoadingMore,
@@ -58,7 +63,7 @@ export function StationPlaylistsFeed({ station }: StationPlaylistsFeedProps) {
   // only. A failed larger page has no data of its own to show.
   const { data: loaded } = useStationEpisodes({
     stationSlug: station.slug,
-    limit: loadedLimit,
+    limit: limitAfter(Math.max(presses - 1, 0)),
     enabled: false,
   })
   const data = requested ?? loaded
@@ -77,14 +82,12 @@ export function StationPlaylistsFeed({ station }: StationPlaylistsFeedProps) {
     void refetch()
   }
   const loadMore = () => {
-    if (isLoadingMore) return
     if (isLoadingError) {
       retry()
       return
     }
     markRequest()
-    setLoadedLimit(limit)
-    setLimit(Math.min(limit + LOAD_MORE_STEP, MAX_LIMIT))
+    setPresses(presses + 1)
   }
 
   return (
@@ -105,12 +108,10 @@ export function StationPlaylistsFeed({ station }: StationPlaylistsFeedProps) {
               the next try, unseen beside the spinner, so that a keyboard
               user's focus is still on it if that fails too. */}
           {errorUpdateCount > 0 && (
-            <BracketLink
+            <LoadMoreBracket
               label={isLoadingError ? 'Try again' : 'Loading…'}
-              onClick={() => {
-                if (isLoadingError) retry()
-              }}
-              aria-disabled={!isLoadingError || undefined}
+              onPress={retry}
+              isLoading={!isLoadingError}
               className={isLoadingError ? BRACKET_TAP_TARGET_CLASS : 'sr-only'}
             />
           )}
@@ -141,12 +142,11 @@ export function StationPlaylistsFeed({ station }: StationPlaylistsFeedProps) {
 
           <div ref={controlsRef} className="mt-2 flex items-baseline gap-2 max-sm:mt-0">
             {canLoadMore && (
-              <BracketLink
+              <LoadMoreBracket
                 label={isLoadingMore ? 'Loading…' : 'More playlists'}
-                onClick={loadMore}
-                // Not `disabled`, which would drop a keyboard user's focus.
-                aria-disabled={isLoadingMore || undefined}
-                className={cn(isLoadingMore && 'opacity-50', BRACKET_TAP_TARGET_CLASS)}
+                onPress={loadMore}
+                isLoading={isLoadingMore}
+                className={BRACKET_TAP_TARGET_CLASS}
               />
             )}
             <span
