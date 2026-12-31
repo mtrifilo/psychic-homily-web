@@ -1,4 +1,4 @@
-package proposals
+package mbtool
 
 import (
 	"fmt"

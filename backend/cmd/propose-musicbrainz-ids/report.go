@@ -1,22 +1,13 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
-	"io/fs"
-	"maps"
-	"math/rand/v2"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf16"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
+	"psychic-homily-backend/internal/services/mbtool"
 )
 
 const (
@@ -88,32 +79,16 @@ func kinds(es []evidence) []string {
 	for _, e := range es {
 		set[e.Kind] = true
 	}
-	return sortedKeys(set)
+	return mbtool.SortedKeys(set)
 }
 
-func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
-
-// drawSample takes half of the sample from tier 1 and half from tier 2, so each
-// gets an error rate of its own. A tier too small for its half leaves the rest
-// to the other. The draw does not depend on the order of the shows.
+// drawSample takes half of the sample from tier 1 and half from tier 2.
 func drawSample(entries []entry, size int) sample {
-	s := sample{Seed: sampleSeed, Entries: []sampledEntry{}}
-	random := rand.New(rand.NewPCG(sampleSeed, 0))
-	draw := func(tier int) []entry {
-		var pool []entry
-		for _, e := range entries {
-			if e.Tier == tier {
-				pool = append(pool, e)
-			}
-		}
-		slices.SortFunc(pool, func(a, b entry) int { return int(a.ArtistID) - int(b.ArtistID) })
-		random.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
-		return pool
+	ofTier := func(tier int) []entry {
+		return slices.DeleteFunc(slices.Clone(entries), func(e entry) bool { return e.Tier != tier })
 	}
-	first, second := draw(tierLink), draw(tierFact)
-	fromFirst := min(len(first), max(size/2, size-len(second)))
-	fromSecond := min(len(second), size-fromFirst)
-	for _, e := range slices.Concat(first[:fromFirst], second[:fromSecond]) {
+	s := sample{Seed: sampleSeed, Entries: []sampledEntry{}}
+	for _, e := range mbtool.DrawSample(ofTier(tierLink), ofTier(tierFact), func(e entry) uint { return e.ArtistID }, sampleSeed, size) {
 		s.Entries = append(s.Entries, sampledEntry{Entry: e})
 	}
 	return s
@@ -121,30 +96,30 @@ func drawSample(entries []entry, size int) sample {
 
 func printReport(w io.Writer, r report) {
 	c := r.Counts
-	say(w, "Artists with an upcoming show and no MusicBrainz id: %d\nUpcoming: %s\n\n", c.Artists, r.Upcoming)
+	mbtool.Say(w, "Artists with an upcoming show and no MusicBrainz id: %d\nUpcoming: %s\n\n", c.Artists, r.Upcoming)
 	for i, title := range []string{
 		"Tier 1, name and stored web link agree",
 		"Tier 2, one artist of the name and an independent fact",
 		"Tier 3, name only, not applied",
 	} {
 		t := c.Tiers[i]
-		say(w, "%-58s %5d  (with evidence against: %d, with others of the name: %d)\n", title, t.Artists, t.WithAgainst, t.WithRivals)
-		for _, kind := range sortedKeys(t.For) {
-			say(w, "    for      %-20s %5d  (alone: %d)\n", kind, t.For[kind], t.OnlyFor[kind])
+		mbtool.Say(w, "%-58s %5d  (with evidence against: %d, with others of the name: %d)\n", title, t.Artists, t.WithAgainst, t.WithRivals)
+		for _, kind := range mbtool.SortedKeys(t.For) {
+			mbtool.Say(w, "    for      %-20s %5d  (alone: %d)\n", kind, t.For[kind], t.OnlyFor[kind])
 		}
-		for _, kind := range sortedKeys(t.Against) {
-			say(w, "    against  %-20s %5d\n", kind, t.Against[kind])
+		for _, kind := range mbtool.SortedKeys(t.Against) {
+			mbtool.Say(w, "    against  %-20s %5d\n", kind, t.Against[kind])
 		}
-		for _, kind := range sortedKeys(t.NotCounted) {
-			say(w, "    unproven %-20s %5d  (not counted)\n", kind, t.NotCounted[kind])
+		for _, kind := range mbtool.SortedKeys(t.NotCounted) {
+			mbtool.Say(w, "    unproven %-20s %5d  (not counted)\n", kind, t.NotCounted[kind])
 		}
 	}
-	say(w, "%-58s %5d\n", "Several artists may fit, none chosen", c.Several)
-	say(w, "%-58s %5d\n", "Known in MusicBrainz only by another name", c.OtherNameOnly)
-	say(w, "%-58s %5d\n", "No artist of the name", c.NoMatch)
+	mbtool.Say(w, "%-58s %5d\n", "Several artists may fit, none chosen", c.Several)
+	mbtool.Say(w, "%-58s %5d\n", "Known in MusicBrainz only by another name", c.OtherNameOnly)
+	mbtool.Say(w, "%-58s %5d\n", "No artist of the name", c.NoMatch)
 
 	for _, tier := range []int{tierLink, tierFact} {
-		say(w, "\nTier %d, the first %d by next show:\n", tier, printedProposals)
+		mbtool.Say(w, "\nTier %d, the first %d by next show:\n", tier, printedProposals)
 		printed := 0
 		for _, e := range r.Artists {
 			if e.Tier != tier || printed == printedProposals {
@@ -152,86 +127,22 @@ func printReport(w io.Writer, r report) {
 			}
 			printed++
 			p := e.Proposed
-			say(w, "  %s  %s (artist %d) -> %s  %s\n", e.NextShow.Format(time.DateOnly), clean(e.Name), e.ArtistID, p.MBID,
-				clean(strings.Join(slices.DeleteFunc([]string{p.Name, p.Place, p.Disambiguation}, func(s string) bool { return s == "" }), " | ")))
+			mbtool.Say(w, "  %s  %s (artist %d) -> %s  %s\n", e.NextShow.Format(time.DateOnly), mbtool.Clean(e.Name), e.ArtistID, p.MBID,
+				mbtool.Clean(strings.Join(slices.DeleteFunc([]string{p.Name, p.Place, p.Disambiguation}, func(s string) bool { return s == "" }), " | ")))
 			for _, f := range p.For {
-				say(w, "      for: %s\n", clean(f.Text))
+				mbtool.Say(w, "      for: %s\n", mbtool.Clean(f.Text))
 			}
 			for _, f := range p.Against {
-				say(w, "      AGAINST: %s\n", clean(f.Text))
+				mbtool.Say(w, "      AGAINST: %s\n", mbtool.Clean(f.Text))
 			}
 			if len(e.SameName) > 0 {
-				say(w, "      other artists of the name, not chosen: %d\n", len(e.SameName))
+				mbtool.Say(w, "      other artists of the name, not chosen: %d\n", len(e.SameName))
 			}
 		}
 	}
-	say(w, "\n")
+	mbtool.Say(w, "\n")
 	for _, limit := range r.Limits {
-		say(w, "Limit: %s\n", limit)
+		mbtool.Say(w, "Limit: %s\n", limit)
 	}
-	say(w, "\nSample for a check by hand: %d proposals of tiers 1 and 2, seed %d\n", len(r.Sample.Entries), r.Sample.Seed)
-}
-
-// checkOutPath refuses, before any work, a path that exists or whose directory
-// does not.
-func checkOutPath(path string) error {
-	if _, err := os.Lstat(path); err == nil {
-		return fmt.Errorf("%s already exists; choose a new path", path)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if info, err := os.Stat(filepath.Dir(path)); err != nil || !info.IsDir() {
-		return fmt.Errorf("the directory of %s does not exist", path)
-	}
-	return nil
-}
-
-// writeReport leaves no file behind when it fails, since a rerun refuses a path
-// that exists.
-func writeReport(path string, r report) (err error) {
-	raw, err := json.MarshalIndent(r, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encoding the report: %w", err)
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err = errors.Join(err, f.Close()); err != nil {
-			err = errors.Join(err, os.Remove(path))
-		}
-	}()
-	_, err = f.WriteString(escapeInvisible(string(raw)) + "\n")
-	return err
-}
-
-// escapeInvisible writes the characters of a JSON document that a reader cannot
-// see, or that reorder the line, as JSON escapes. The data stays the same.
-func escapeInvisible(doc string) string {
-	var b strings.Builder
-	for _, r := range doc {
-		if !unicode.Is(unicode.Cf, r) && (r == '\n' || !unicode.IsControl(r)) {
-			b.WriteRune(r)
-			continue
-		}
-		for _, unit := range utf16.Encode([]rune{r}) {
-			fmt.Fprintf(&b, `\u%04x`, unit)
-		}
-	}
-	return b.String()
-}
-
-// clean drops characters that could rewrite or reorder what a person reads.
-func clean(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || unicode.In(r, unicode.Zl, unicode.Zp) {
-			return -1
-		}
-		return r
-	}, s)
-}
-
-func say(w io.Writer, format string, args ...any) {
-	_, _ = fmt.Fprintf(w, format, args...)
+	mbtool.Say(w, "\nSample for a check by hand: %d proposals of tiers 1 and 2, seed %d\n", len(r.Sample.Entries), r.Sample.Seed)
 }

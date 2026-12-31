@@ -42,7 +42,7 @@ func (d *Dump) MergedArtistIDs(ctx context.Context, mbids []string) (map[string]
 		return nil, err
 	}
 	for _, mbid := range mbids {
-		if asked.row[idKey(mbid)] == 0 {
+		if asked.row[IDKey(mbid)] == 0 {
 			return nil, fmt.Errorf("%s is no artist's current id in the MusicBrainz download", mbid)
 		}
 	}

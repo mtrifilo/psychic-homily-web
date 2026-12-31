@@ -45,6 +45,30 @@ func Connect(cfg *config.Config) error {
 	return connectWithin(cfg, connectTimeout)
 }
 
+// ConnectReadOnly is Connect for a program that must not write: the server opens
+// every transaction of every session read-only. It refuses a DSN that turns
+// that off.
+func ConnectReadOnly(cfg *config.Config) error {
+	readOnly := *cfg
+	readOnly.Database.URL = withDefaultSetting(cfg.Database.URL, "default_transaction_read_only", "on")
+	if err := Connect(&readOnly); err != nil {
+		return err
+	}
+	var on string
+	err := DB.Raw(`SHOW default_transaction_read_only`).Scan(&on).Error
+	if err == nil && on == "on" {
+		return nil
+	}
+	if sqlDB, dbErr := DB.DB(); dbErr == nil {
+		_ = sqlDB.Close()
+	}
+	DB = nil
+	if err != nil {
+		return fmt.Errorf("checking that the session is read-only: %w", err)
+	}
+	return errors.New("the database session is not read-only; does the address set default_transaction_read_only?")
+}
+
 func connectWithin(cfg *config.Config, bound time.Duration) error {
 	// Connect to database.
 	//

@@ -1,18 +1,14 @@
 package main
 
 import (
-	"database/sql"
-	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
 
-	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
 	catalogm "psychic-homily-backend/internal/models/catalog"
-	"psychic-homily-backend/internal/services/shared"
-	"psychic-homily-backend/internal/utils"
+	"psychic-homily-backend/internal/services/mbdump"
+	"psychic-homily-backend/internal/services/mbtool"
 )
 
 // ourArtist is one artist without a MusicBrainz id that has an upcoming show,
@@ -67,21 +63,8 @@ type snapshot struct {
 	IDsInUse map[string]heldID
 }
 
-const hasID = "btrim(coalesce(a.musicbrainz_artist_id, '')) <> ''"
-
 var (
-	countedShowSQL = shared.PublicShowPredicateSQL("s") + " AND " + shared.UncancelledShowPredicateSQL("s")
-
-	// upcomingSQL reads each artist's next show by the rule of
-	// report-musicbrainz-labels --order next-show: approved, not cancelled, and
-	// dated at or after the transaction's start.
-	upcomingSQL = `
-SELECT a.id, MIN(s.event_date) AS next_show
-FROM artists a
-JOIN show_artists sa ON sa.artist_id = a.id
-JOIN shows s ON s.id = sa.show_id
-WHERE ` + countedShowSQL + ` AND s.event_date >= now() AND NOT ` + hasID + `
-GROUP BY a.id`
+	upcomingSQL = mbtool.UpcomingSQL("NOT " + mbtool.HasIDSQL)
 
 	artistsSQL = `
 WITH upcoming AS (` + upcomingSQL + `)
@@ -99,7 +82,7 @@ JOIN show_artists sa ON sa.artist_id = u.id
 JOIN shows s ON s.id = sa.show_id
 JOIN show_venues sv ON sv.show_id = s.id
 JOIN venues v ON v.id = sv.venue_id
-WHERE ` + countedShowSQL + `
+WHERE ` + mbtool.CountedShowSQL + `
 ORDER BY sa.artist_id, v.city, v.state, country`
 
 	billsSQL = `
@@ -110,7 +93,7 @@ JOIN show_artists sa ON sa.artist_id = u.id
 JOIN shows s ON s.id = sa.show_id
 JOIN show_artists other ON other.show_id = s.id AND other.artist_id <> sa.artist_id
 JOIN artists a ON a.id = other.artist_id
-WHERE ` + countedShowSQL + ` AND ` + hasID + `
+WHERE ` + mbtool.CountedShowSQL + ` AND ` + mbtool.HasIDSQL + `
 ORDER BY sa.artist_id, a.id, s.event_date DESC`
 
 	labelsSQL = `
@@ -132,34 +115,10 @@ WITH upcoming AS (` + upcomingSQL + `)
 SELECT ls.artist_id, ls.url FROM artist_link_suggestions ls JOIN upcoming u ON u.id = ls.artist_id
 WHERE ls.status = 'accepted' AND ls.source = 'musicbrainz'`
 
-	idsInUseSQL = `SELECT a.id, a.name, a.musicbrainz_artist_id AS mbid FROM artists a WHERE ` + hasID + ` ORDER BY a.id DESC`
+	idsInUseSQL = `SELECT a.id, a.name, a.musicbrainz_artist_id AS mbid FROM artists a WHERE ` + mbtool.HasIDSQL + ` ORDER BY a.id DESC`
 )
 
-// socialLinks gives an artist's stored links as web addresses. A column may
-// hold a bare handle.
-func socialLinks(s catalogm.Social) []string {
-	var links []string
-	for _, c := range []struct {
-		field string
-		value *string
-	}{
-		{"website", s.Website}, {"bandcamp", s.Bandcamp}, {"spotify", s.Spotify}, {"instagram", s.Instagram},
-		{"facebook", s.Facebook}, {"twitter", s.Twitter}, {"youtube", s.YouTube}, {"soundcloud", s.SoundCloud},
-	} {
-		if c.value == nil {
-			continue
-		}
-		if link, ok := utils.ResolveStoredSocialValue(c.field, strings.TrimSpace(*c.value)); ok {
-			links = append(links, link)
-		}
-	}
-	return links
-}
-
-// loadSnapshot reads our side in one read-only transaction, so the server
-// refuses any write and every read sees the same state. It refuses to read when
-// the server does not report the transaction read-only, as when the handle is
-// already inside another one.
+// loadSnapshot reads our side.
 func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 	var artists []struct {
 		ID       uint
@@ -193,14 +152,7 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 		Name string
 		MBID string `gorm:"column:mbid"`
 	}
-	err := database.Transaction(func(tx *gorm.DB) error {
-		var readOnly string
-		if err := tx.Raw(`SHOW transaction_read_only`).Scan(&readOnly).Error; err != nil {
-			return fmt.Errorf("checking the transaction is read-only: %w", err)
-		}
-		if readOnly != "on" {
-			return errors.New("the transaction is not read-only; nothing was read")
-		}
+	err := mbtool.ReadOnlySnapshot(database, func(tx *gorm.DB) error {
 		for _, q := range []struct {
 			what, sql string
 			into      any
@@ -217,17 +169,17 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 			}
 		}
 		return nil
-	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	})
 	if err != nil {
 		return nil, err
 	}
 
 	snap := &snapshot{IDsInUse: map[string]heldID{}}
-	fromMusicBrainz := map[uint]map[account]bool{}
+	fromMusicBrainz := map[uint]map[mbtool.Account]bool{}
 	for _, r := range accepted {
-		if acc, ok := accountOf(r.URL); ok {
+		if acc, ok := mbtool.AccountOf(r.URL); ok {
 			if fromMusicBrainz[r.ArtistID] == nil {
-				fromMusicBrainz[r.ArtistID] = map[account]bool{}
+				fromMusicBrainz[r.ArtistID] = map[mbtool.Account]bool{}
 			}
 			fromMusicBrainz[r.ArtistID][acc] = true
 		}
@@ -235,9 +187,12 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 	byID := map[uint]*ourArtist{}
 	for _, r := range artists {
 		a := &ourArtist{ID: r.ID, Name: r.Name, NextShow: r.NextShow, Home: r.Place, HomeFromMusicBrainz: r.HomeFromMusicBrainz, Bills: map[string]bill{}}
-		for _, link := range socialLinks(r.Social) {
-			acc, _ := accountOf(link)
-			a.Links = append(a.Links, storedLink{URL: link, FromMusicBrainz: fromMusicBrainz[r.ID][acc]})
+		for _, column := range mbtool.LinkColumns(r.Social) {
+			if column.URL == "" {
+				continue
+			}
+			acc, _ := mbtool.AccountOf(column.URL)
+			a.Links = append(a.Links, storedLink{URL: column.URL, FromMusicBrainz: fromMusicBrainz[r.ID][acc]})
 		}
 		byID[a.ID] = a
 		snap.Artists = append(snap.Artists, a)
@@ -246,14 +201,14 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 		byID[r.ArtistID].ShowPlaces = append(byID[r.ArtistID].ShowPlaces, r.Place)
 	}
 	for _, r := range bills {
-		byID[r.ArtistID].Bills[proposals.IDKey(r.MBID)] = bill{PeerID: r.PeerID, PeerName: r.PeerName, Date: r.Date}
+		byID[r.ArtistID].Bills[mbdump.IDKey(r.MBID)] = bill{PeerID: r.PeerID, PeerName: r.PeerName, Date: r.Date}
 	}
 	for _, r := range labels {
 		byID[r.ArtistID].Labels = append(byID[r.ArtistID].Labels, r.Label)
 	}
 	// Read by falling id, so the oldest artist is named when two hold one id.
 	for _, r := range held {
-		snap.IDsInUse[proposals.IDKey(r.MBID)] = heldID{ArtistID: r.ID, Name: r.Name}
+		snap.IDsInUse[mbdump.IDKey(r.MBID)] = heldID{ArtistID: r.ID, Name: r.Name}
 	}
 	return snap, nil
 }

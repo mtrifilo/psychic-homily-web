@@ -20,6 +20,7 @@ import (
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbdump/mbdumptest"
+	"psychic-homily-backend/internal/services/mbtool"
 	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/testutil"
 	"psychic-homily-backend/internal/testutil/netguard"
@@ -54,7 +55,7 @@ func (s *ApplySuite) SetupTest() {
 	s.testDB = testutil.SetupTestPostgres(s.T())
 	s.db = s.testDB.DB
 	var err error
-	s.target, err = proposals.Target(s.db, environment)
+	s.target, err = mbtool.Target(s.db, environment)
 	s.Require().NoError(err)
 
 	artists := map[int]string{}

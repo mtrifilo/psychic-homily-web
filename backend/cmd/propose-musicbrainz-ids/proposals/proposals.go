@@ -5,7 +5,6 @@ package proposals
 
 import (
 	"slices"
-	"strings"
 	"time"
 
 	"psychic-homily-backend/internal/services/mbdump"
@@ -145,6 +144,3 @@ type SampledEntry struct {
 	Verdict string `json:"verdict"`
 	Entry
 }
-
-// IDKey is the form MusicBrainz ids are compared in.
-func IDKey(id string) string { return strings.ToLower(strings.TrimSpace(id)) }
