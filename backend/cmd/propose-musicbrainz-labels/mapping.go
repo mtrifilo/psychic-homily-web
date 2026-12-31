@@ -39,8 +39,9 @@ const (
 )
 
 // choose decides on the MusicBrainz labels of l. candidates have their evidence and
-// come the strongest first, and roster is that of albumlabels.Label.
-func choose(l ourLabel, candidates []*albumlabels.Candidate, roster int, confirmed albumlabels.Confirmed) (albumlabels.Decision, []string) {
+// come the strongest first, and comparable is the most evidence that one can have:
+// the roster and the stored albums of albumlabels.Label.
+func choose(l ourLabel, candidates []*albumlabels.Candidate, comparable int, confirmed albumlabels.Confirmed) (albumlabels.Decision, []string) {
 	if ids, ok := confirmed[l.LabelID]; ok {
 		return albumlabels.FromFile, slices.Clone(ids)
 	}
@@ -50,7 +51,7 @@ func choose(l ourLabel, candidates []*albumlabels.Candidate, roster int, confirm
 	able := slices.DeleteFunc(slices.Clone(candidates), func(c *albumlabels.Candidate) bool { return !c.RecordLabel })
 	switch {
 	case len(able) == 0:
-	case len(able) == 1 && (able[0].Evidence() > 0 || roster < leastEvidence):
+	case len(able) == 1 && (able[0].Evidence() > 0 || comparable < leastEvidence):
 		return albumlabels.OnlyCandidate, []string{able[0].MBID}
 	case len(able) > 1 && able[0].Evidence() >= max(leastEvidence, clearWin*able[1].Evidence()):
 		return albumlabels.ByEvidence, []string{able[0].MBID}

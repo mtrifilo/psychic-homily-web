@@ -24,13 +24,13 @@ var rules = []string{
 	"Every proposal is as right as the MusicBrainz label that stands for ours. label_decision says how it was decided: only from_file was decided by a person.",
 	"It is also as right as the release group id that the album has here. title_differs marks an album whose title is not the one MusicBrainz has.",
 	"Only official and promotional pressings count. A label is on an album when one of them is on it.",
-	"earliest_pressing: our label is on a pressing with the earliest date that any pressing that counts has, or on every pressing. Pressings of another status, and undated ones, can be older.",
+	"earliest_pressing: our label is on a pressing with the earliest date that any pressing that counts has, or on every pressing. Pressings of another status and undated ones can be older.",
 	"later_pressing_only: every pressing on our label is later than the earliest one, as with a reissue or a release in another country. They are not proposed; whether such an album belongs to the label is not decided. later_pressing_same_year counts those of the same year, which are often the edition for another country.",
-	"order_unclear: a pressing on our label has no date, or one that is known only to the month or the year and can be the earliest, or no pressing has a date, or the earliest one names no label, not even [no label].",
+	"order_unclear: a pressing on our label has no date, or one that is known only to the month or the year and can be the earliest; or ours is the earliest and another one, known only to the month or the year, can be older; or no pressing has a date, or the earliest one names no label, not even [no label].",
 	"also_on_our_labels: our other labels on the album. Each is a row of its own when it is missing. Which one the album shows is not decided.",
 	"The year is ours, and the first year of the official pressings when we have none.",
 	"stored_and_not_in_download: MusicBrainz may lack the pressing, or the album has another act's id. It is no proposal to remove the label.",
-	"The evidence for a MusicBrainz label counts what we have by another source than MusicBrainz: our albums with our label, and the artists on its roster. The rosters are read only, and nothing is proposed for them.",
+	"The evidence for a MusicBrainz label counts our albums with our label, and the artists on its roster, unless their source is known to be MusicBrainz. The source of what was stored before sources were kept is unknown, and such rows count. The rosters are read only, and nothing is proposed for them.",
 }
 
 // count fills in the counts of what r lists.
@@ -65,13 +65,18 @@ func count(r *albumlabels.Report) {
 	for _, m := range r.Reissues {
 		l := of[m.Label.LabelID]
 		l.Reissues++
-		if m.Evidence.Earliest[:4] == m.Evidence.OnLabelFrom[:4] {
+		if isSameYear(m.Evidence) {
 			l.SameYear++
 			c.SameYear++
 		}
 	}
 	for _, m := range r.Unclear {
-		of[m.Label.LabelID].Unclear++
+		l := of[m.Label.LabelID]
+		l.Unclear++
+		if isSameYear(m.Evidence) {
+			l.UnclearSameYear++
+			c.UnclearSameYear++
+		}
 	}
 	c.Held, c.HeldAny = map[albumlabels.Reason]int{}, map[albumlabels.Reason]int{}
 	for _, reason := range albumlabels.Reasons {
@@ -86,6 +91,12 @@ func count(r *albumlabels.Report) {
 	}
 	c.Proposed, c.Albums, c.New, c.SeveralOurs = len(r.Proposed), len(albums), len(fresh), len(several)
 	c.Reissues, c.Unclear, c.Unsupported = len(r.Reissues), len(r.Unclear), len(r.Unsupported)
+}
+
+// isSameYear reports whether our label has a pressing from the year of the earliest
+// one, as far as both have a date.
+func isSameYear(e albumlabels.Evidence) bool {
+	return e.Earliest != "" && e.OnLabelFrom != "" && e.Earliest[:4] == e.OnLabelFrom[:4]
 }
 
 // drawSample takes half of the sample from the new albums.
@@ -114,7 +125,7 @@ func printReport(w io.Writer, r albumlabels.Report) {
 
 	mbtool.Say(w, "\nWhich MusicBrainz labels are ours. After each candidate: our albums on it that have our label here, artists of our roster with a pressing on it, all our albums on it, those on none of the candidates above it, all albums in the download.\n")
 	for _, l := range r.Labels {
-		mbtool.Say(w, "  %s (label %d; %s; since %s): %s; roster with a safe id: %d\n", mbtool.Clean(l.Name), l.LabelID, mbtool.Clean(cmp.Or(l.Place, "no place")), year(l.Founded), l.Decision, l.Roster)
+		mbtool.Say(w, "  %s (label %d; %s; since %s): %s; albums to compare: %d, roster with a safe id: %d\n", mbtool.Clean(l.Name), l.LabelID, mbtool.Clean(cmp.Or(l.Place, "no place")), year(l.Founded), l.Decision, l.Stored, l.Roster)
 		for _, candidate := range l.Candidates {
 			mark := " "
 			if slices.Contains(l.Theirs, candidate.MBID) {
@@ -125,15 +136,15 @@ func printReport(w io.Writer, r albumlabels.Report) {
 		}
 	}
 
-	mbtool.Say(w, "\nBy label: albums that have it today (in the download, not in it, not checked); proposed (dated %d or later; from and to year; also on another of ours); not proposed: on later pressings only (of the same year), order unclear, held back\n", r.NewFromYear)
-	mbtool.Say(w, "  %5s %5s %5s %5s | %8s %5s %4s %4s %7s | %5s %5s %7s %5s  label\n", "today", "in", "not", "?", "proposed", "new", "from", "to", "several", "later", "same", "unclear", "held")
+	mbtool.Say(w, "\nBy label: albums that have it today (in the download, not in it, not checked); proposed (dated %d or later; from and to year; also on another of ours); not proposed: on later pressings only (of the same year), order unclear (of the same year), held back\n", r.NewFromYear)
+	mbtool.Say(w, "  %5s %5s %5s %5s | %8s %5s %4s %4s %7s | %5s %5s %7s %5s %5s  label\n", "today", "in", "not", "?", "proposed", "new", "from", "to", "several", "later", "same", "unclear", "same", "held")
 	for _, l := range r.Labels {
 		n := l.Counts
-		mbtool.Say(w, "  %5d %5d %5d %5d | %8d %5d %4s %4s %7d | %5d %5d %7d %5d  %s\n", n.Today, n.Supported, n.Unsupported, n.Unchecked, n.Proposed, n.New, year(n.Oldest), year(n.Newest), n.Several,
-			n.Reissues, n.SameYear, n.Unclear, n.Held, mbtool.Clean(l.Name))
+		mbtool.Say(w, "  %5d %5d %5d %5d | %8d %5d %4s %4s %7d | %5d %5d %7d %5d %5d  %s\n", n.Today, n.Supported, n.Unsupported, n.Unchecked, n.Proposed, n.New, year(n.Oldest), year(n.Newest), n.Several,
+			n.Reissues, n.SameYear, n.Unclear, n.UnclearSameYear, n.Held, mbtool.Clean(l.Name))
 	}
 	mbtool.Say(w, "\nProposed: %d labels on %d albums, %d of them dated %d or later, and %d on several of our labels\n", c.Proposed, c.Albums, c.New, r.NewFromYear, c.SeveralOurs)
-	mbtool.Say(w, "On a later pressing only, not proposed: %d, of which from the same year: %d\nOrder unclear, not proposed: %d\n", c.Reissues, c.SameYear, c.Unclear)
+	mbtool.Say(w, "On a later pressing only, not proposed: %d, of which from the same year: %d\nOrder unclear, not proposed: %d, of which our label has one from the same year: %d\n", c.Reissues, c.SameYear, c.Unclear, c.UnclearSameYear)
 	mbtool.Say(w, "Only on pressings that are neither official nor promotional, in no list: %d\n", c.OtherStatus)
 	mbtool.Say(w, "Stored here and not in the download: %d\n", c.Unsupported)
 	mbtool.Say(w, "Held back: %d\n  %-32s %6s %11s\n", len(r.Held), "by the first reason", "", "any reason")

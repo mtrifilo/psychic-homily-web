@@ -20,8 +20,8 @@ type ourRelease struct {
 	stored map[uint][]string
 }
 
-// hasIndependently reports whether somebody else than MusicBrainz says that the
-// release has the label. MusicBrainz cannot confirm itself.
+// hasIndependently reports whether a source that is not known to be MusicBrainz
+// says that the release has the label. MusicBrainz cannot confirm itself.
 func (r *ourRelease) hasIndependently(label uint) bool {
 	for _, source := range r.stored[label] {
 		if source != catalogm.ConnectionFactSourceMusicBrainz {
@@ -36,8 +36,8 @@ type ours struct {
 	artists  []*mbtool.OurArtist
 	releases []*ourRelease
 	labels   []ourLabel
-	// roster gives the artists on each label, without those that only MusicBrainz
-	// says are on it.
+	// roster gives the artists on each label, without those who are there by
+	// MusicBrainz, or by the labels of their releases, which can be from it.
 	roster map[uint][]*mbtool.OurArtist
 }
 
@@ -67,7 +67,7 @@ SELECT rl.release_id, rl.label_id, coalesce(said.source, 'unknown') AS source
 FROM release_labels rl LEFT JOIN release_label_assertions said ON said.release_id = rl.release_id AND said.label_id = rl.label_id
 ORDER BY rl.release_id, rl.label_id, source`
 
-	rosterSQL = `SELECT label_id, artist_id FROM artist_labels WHERE source <> '` + catalogm.ConnectionFactSourceMusicBrainz + `' ORDER BY label_id, artist_id`
+	rosterSQL = `SELECT label_id, artist_id FROM artist_labels WHERE source NOT IN ('` + catalogm.ConnectionFactSourceMusicBrainz + `', '` + catalogm.ConnectionFactSourceReleases + `') ORDER BY label_id, artist_id`
 )
 
 // labelNames are our labels without what a report adds to them.

@@ -30,21 +30,21 @@ func TestChoose(t *testing.T) {
 	other := &albumlabels.Candidate{MBID: "h", Roster: 40}
 	for name, test := range map[string]struct {
 		candidates []*albumlabels.Candidate
-		roster     int
+		comparable int
 		decision   albumlabels.Decision
 		ids        []string
 	}{
-		"none":                                {nil, 9, albumlabels.NoCandidate, []string{}},
-		"one with evidence":                   {[]*albumlabels.Candidate{c("a", 0, 1)}, 50, albumlabels.OnlyCandidate, []string{"a"}},
-		"one, and a roster too small to tell": {[]*albumlabels.Candidate{c("a", 0, 0)}, 2, albumlabels.OnlyCandidate, []string{"a"}},
-		"one that nobody of the roster is on": {[]*albumlabels.Candidate{c("a", 0, 0)}, 3, albumlabels.Undecided, []string{}},
-		"a company beside one":                {[]*albumlabels.Candidate{c("a", 1, 1), other}, 50, albumlabels.OnlyCandidate, []string{"a"}},
-		"only a company":                      {[]*albumlabels.Candidate{other}, 50, albumlabels.Undecided, []string{}},
-		"several and a clear winner":          {[]*albumlabels.Candidate{c("a", 5, 5), c("b", 1, 1)}, 50, albumlabels.ByEvidence, []string{"a"}},
-		"several and no clear winner":         {[]*albumlabels.Candidate{c("a", 5, 4), c("b", 1, 1)}, 50, albumlabels.Undecided, []string{}},
-		"several and little evidence":         {[]*albumlabels.Candidate{c("a", 2, 0), c("b", 0, 0)}, 50, albumlabels.Undecided, []string{}},
+		"none":                           {nil, 9, albumlabels.NoCandidate, []string{}},
+		"one with evidence":              {[]*albumlabels.Candidate{c("a", 0, 1)}, 50, albumlabels.OnlyCandidate, []string{"a"}},
+		"one, and too little to compare": {[]*albumlabels.Candidate{c("a", 0, 0)}, 2, albumlabels.OnlyCandidate, []string{"a"}},
+		"one that nothing of ours is on": {[]*albumlabels.Candidate{c("a", 0, 0)}, 3, albumlabels.Undecided, []string{}},
+		"a company beside one":           {[]*albumlabels.Candidate{c("a", 1, 1), other}, 50, albumlabels.OnlyCandidate, []string{"a"}},
+		"only a company":                 {[]*albumlabels.Candidate{other}, 50, albumlabels.Undecided, []string{}},
+		"several and a clear winner":     {[]*albumlabels.Candidate{c("a", 5, 5), c("b", 1, 1)}, 50, albumlabels.ByEvidence, []string{"a"}},
+		"several and no clear winner":    {[]*albumlabels.Candidate{c("a", 5, 4), c("b", 1, 1)}, 50, albumlabels.Undecided, []string{}},
+		"several and little evidence":    {[]*albumlabels.Candidate{c("a", 2, 0), c("b", 0, 0)}, 50, albumlabels.Undecided, []string{}},
 	} {
-		decision, ids := choose(label(1, "Sun"), test.candidates, test.roster, albumlabels.Confirmed{2: {"z"}})
+		decision, ids := choose(label(1, "Sun"), test.candidates, test.comparable, albumlabels.Confirmed{2: {"z"}})
 		assert.Equal(t, test.decision, decision, name)
 		assert.Equal(t, test.ids, ids, name)
 	}

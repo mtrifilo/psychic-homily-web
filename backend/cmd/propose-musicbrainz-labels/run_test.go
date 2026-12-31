@@ -178,10 +178,13 @@ func (s *RunSuite) TestRun() {
 	album(11, "Excluded", 1)
 	pressing(11, 1, mbdumptest.Official, "2009", sacredRow)
 	album(12, "Undated here", 1)
-	pressing(12, 1, mbdumptest.Official, "2010", otherRow)
-	pressing(12, 1, mbdumptest.Official, "2010", sacredRow)
+	pressing(12, 1, mbdumptest.Official, "2010-02-03", otherRow)
+	pressing(12, 1, mbdumptest.Official, "2010-02-03", sacredRow)
 	album(13, "Not ours", 1)
 	pressing(13, 1, mbdumptest.Official, "2011", sacredRow)
+	album(14, "Unclear", 1)
+	pressing(14, 1, mbdumptest.Official, "2013-05-01", sacredRow)
+	pressing(14, 1, mbdumptest.Official, "2013", otherRow)
 	dump := mbdumptest.Write(s.T(), mbdumptest.Dump{
 		Artists: map[int]string{1: sunID, 2: moonID, 3: "60000000-0000-4000-8000-000000000003"},
 		Names:   map[int]string{1: "Sun", 2: "Moon", 3: "Star"},
@@ -197,6 +200,7 @@ func (s *RunSuite) TestRun() {
 	sun, moon, star := s.artist("Sun", sunID), s.artist("Moon", moonID), s.artist("Star", "")
 	s.onRoster(sacred, sun, catalogm.ConnectionFactSourceEditor)
 	s.onRoster(twin, sun, catalogm.ConnectionFactSourceMusicBrainz)
+	s.onRoster(twin, moon, catalogm.ConnectionFactSourceReleases)
 	s.release("New", albumID(1), 2026, sun)
 	s.release("Reissue", albumID(99), 1990, sun)
 	s.release("Has", albumID(3), 2001, sun, sacred)
@@ -209,6 +213,7 @@ func (s *RunSuite) TestRun() {
 	s.release("Blocked", albumID(10), 2008, sun)
 	excluded := s.release("Excluded", albumID(11), 2009, sun)
 	s.release("Undated here", albumID(12), 0, sun)
+	s.release("Unclear", albumID(14), 2013, sun)
 	s.release("No id", "", 2012, sun, sacred, lonely)
 	opts := options{dumpDir: dump, excludePaths: []string{s.file(fmt.Sprintf(`[{"artist_id": %d, "field": "*", "reason": "wrong", "name": "Moon"}]`, moon))},
 		excludeReleasePaths: []string{s.file(fmt.Sprintf(`[{"release_id": %d, "reason": "another act's"}]`, excluded))},
@@ -218,14 +223,15 @@ func (s *RunSuite) TestRun() {
 	s.True(r.DryRun)
 	s.Require().Len(r.Labels, 3)
 	s.Equal(albumlabels.OnlyCandidate, r.Labels[0].Decision)
-	s.Equal([]albumlabels.Candidate{{MBID: sacredID, Name: "Sacred", Area: "Brooklyn", BeginYear: 2007, RecordLabel: true, AlbumsAgree: 1, Roster: 1, AlbumsHere: 10, AlbumsOnlyHere: 10, Albums: 11}}, r.Labels[0].Candidates)
-	s.Equal([]any{albumlabels.Undecided, 0}, []any{r.Labels[1].Decision, r.Labels[1].Roster}, "a roster by MusicBrainz is no evidence")
+	s.Equal([]albumlabels.Candidate{{MBID: sacredID, Name: "Sacred", Area: "Brooklyn", BeginYear: 2007, RecordLabel: true, AlbumsAgree: 1, Roster: 1, AlbumsHere: 11, AlbumsOnlyHere: 11, Albums: 12}}, r.Labels[0].Candidates)
+	s.Equal([]int{1, 2}, []int{r.Labels[0].Roster, r.Labels[0].Stored})
+	s.Equal([]any{albumlabels.Undecided, 0}, []any{r.Labels[1].Decision, r.Labels[1].Roster}, "a roster that can be from MusicBrainz is no evidence")
 	s.Equal(albumlabels.NoCandidate, r.Labels[2].Decision)
 	s.Equal([]albumlabels.Mapping{{LabelID: sacred, Name: "Sacred Records", IDs: []string{sacredID}}}, r.Mapping)
 	s.Equal([]string{"New on Sacred Records", "Undated here on Sacred Records", "Promo on Sacred Records"}, titles(r.Proposed))
 	s.Equal([]string{"Reissue on Sacred Records"}, titles(r.Reissues))
 	s.Equal([]string{"1990", "2012-05-01"}, []string{r.Reissues[0].Evidence.Earliest, r.Reissues[0].Evidence.OnLabelFrom}, "found by the old id of a merged album")
-	s.Empty(r.Unclear)
+	s.Equal([]string{"Unclear on Sacred Records"}, titles(r.Unclear))
 	held := map[string][]albumlabels.Reason{}
 	for _, m := range r.Held {
 		held[m.Title] = m.Reasons
@@ -235,7 +241,7 @@ func (s *RunSuite) TestRun() {
 	s.Require().Len(r.Unsupported, 1)
 	s.Equal([]any{wrong, []string{"editor"}, []string{"Other"}}, []any{r.Unsupported[0].ReleaseID, r.Unsupported[0].Sources, r.Unsupported[0].Theirs})
 	s.Equal(1, r.Counts.OtherStatus, "the bootleg")
-	s.Equal(albumlabels.LabelCounts{Today: 3, Supported: 1, Unsupported: 1, Unchecked: 1, Proposed: 3, New: 1, Oldest: testutil.Ptr(2004), Newest: testutil.Ptr(2026), Reissues: 1, Held: 5}, r.Labels[0].Counts)
+	s.Equal(albumlabels.LabelCounts{Today: 3, Supported: 1, Unsupported: 1, Unchecked: 1, Proposed: 3, New: 1, Oldest: testutil.Ptr(2004), Newest: testutil.Ptr(2026), Reissues: 1, Unclear: 1, UnclearSameYear: 1, Held: 5}, r.Labels[0].Counts)
 	s.Equal(albumlabels.LabelCounts{Today: 1, Unchecked: 1}, r.Labels[2].Counts)
 	s.Len(r.Sample.Rows, 3)
 	s.Contains(printed, "Nothing was written to the database.")

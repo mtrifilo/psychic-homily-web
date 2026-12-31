@@ -117,6 +117,12 @@ func (d *decider) weigh(candidates map[uint][]*albumlabels.Candidate, onLabels [
 		}
 	}
 	for _, l := range d.ours.labels {
+		stored := 0
+		for _, release := range d.ours.releases {
+			if d.theirs.Albums[release.ReleaseGroupID] != nil && release.hasIndependently(l.LabelID) {
+				stored++
+			}
+		}
 		roster, rosterOn, err := d.weighRoster(l.LabelID)
 		if err != nil {
 			return err
@@ -131,7 +137,7 @@ func (d *decider) weigh(candidates map[uint][]*albumlabels.Candidate, onLabels [
 			}
 		}
 		slices.SortFunc(of, stronger)
-		label := albumlabels.Label{OurLabel: l.OurLabel, Place: l.Place.String(), Founded: l.Founded, Roster: roster, Candidates: []albumlabels.Candidate{}}
+		label := albumlabels.Label{OurLabel: l.OurLabel, Place: l.Place.String(), Founded: l.Founded, Roster: roster, Stored: stored, Candidates: []albumlabels.Candidate{}}
 		seen := map[*ourRelease]bool{}
 		for _, c := range of {
 			for _, release := range releasesOn[c.MBID] {
@@ -142,7 +148,7 @@ func (d *decider) weigh(candidates map[uint][]*albumlabels.Candidate, onLabels [
 			}
 			label.Candidates = append(label.Candidates, *c)
 		}
-		label.Decision, label.Theirs = choose(l, of, roster, confirmed)
+		label.Decision, label.Theirs = choose(l, of, roster+stored, confirmed)
 		d.report.Labels = append(d.report.Labels, label)
 	}
 	undecideShared(d.report.Labels)
@@ -286,7 +292,7 @@ func readPressings(pressings []*mbdump.Pressing, ids []string) (albumlabels.Posi
 	var first *mbdump.Pressing
 	on := map[string]bool{}
 	catalogNumber := ""
-	var dates []mbdump.Date
+	var dates, others []mbdump.Date
 	e := albumlabels.Evidence{Pressings: len(pressings)}
 	for _, p := range pressings {
 		if p.Date.Before(earliest) {
@@ -303,6 +309,7 @@ func readPressings(pressings []*mbdump.Pressing, ids []string) (albumlabels.Posi
 			}
 		}
 		if !found {
+			others = append(others, p.Date)
 			continue
 		}
 		e.OnLabel++
@@ -320,6 +327,11 @@ func readPressings(pressings []*mbdump.Pressing, ids []string) (albumlabels.Posi
 	case earliest.Year == 0:
 		return albumlabels.Unclear, e
 	case first.Date == earliest:
+		if slices.ContainsFunc(others, func(date mbdump.Date) bool {
+			return date.Year != 0 && date.Precision() != mbdump.FullDate && couldBe(date, earliest)
+		}) {
+			return albumlabels.Unclear, e
+		}
 		return albumlabels.First, e
 	case len(e.EarliestLabels) == 0:
 		return albumlabels.Unclear, e

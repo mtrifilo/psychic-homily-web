@@ -48,7 +48,8 @@ const (
 	First Position = "earliest_pressing"
 	// Later: only on pressings that are later than the earliest one.
 	Later Position = "later_pressing"
-	// Unclear: a missing or a partial date does not show which.
+	// Unclear: a missing or a partial date, or a first pressing that names no label,
+	// does not show which.
 	Unclear Position = "unclear"
 )
 
@@ -129,7 +130,10 @@ type Label struct {
 	// Candidates are the strongest first.
 	Candidates []Candidate `json:"candidates"`
 	// Roster counts our artists on the label whose MusicBrainz id is safe.
-	Roster int         `json:"roster_artists_with_a_safe_id"`
+	Roster int `json:"roster_artists_with_a_safe_id"`
+	// Stored counts our albums with the label that can be looked up, by a source that
+	// is not known to be MusicBrainz.
+	Stored int         `json:"albums_with_the_label_to_compare"`
 	Counts LabelCounts `json:"counts"`
 }
 
@@ -149,8 +153,7 @@ type Candidate struct {
 	// RecordLabel is unset for a distributor, publisher or other company, which is
 	// never chosen by the rule.
 	RecordLabel bool `json:"record_label"`
-	// AlbumsAgree counts our albums on it that have our label here by another
-	// source than MusicBrainz, and Roster the artists of Label.Roster with a pressing.
+	// AlbumsAgree counts the albums of Label.Stored that are on it, and Roster the artists of Label.Roster with a pressing.
 	AlbumsAgree int `json:"albums_with_our_label_here"`
 	Roster      int `json:"roster_artists_with_a_pressing"`
 	// AlbumsHere counts all our albums on it, AlbumsOnlyHere those of them that no
@@ -182,7 +185,10 @@ type LabelCounts struct {
 	Reissues int `json:"later_pressing_only"`
 	SameYear int `json:"later_pressing_same_year"`
 	Unclear  int `json:"order_unclear"`
-	Held     int `json:"held"`
+	// UnclearSameYear are those of Unclear that our label has a pressing of in the
+	// year of the earliest one.
+	UnclearSameYear int `json:"order_unclear_same_year"`
+	Held            int `json:"held"`
 	// Several counts the proposed ones that name another label of ours too.
 	Several int `json:"proposed_with_another_of_ours"`
 }
@@ -272,14 +278,15 @@ type Counts struct {
 
 	// The next ones count rows, one for each album and label, and Albums the
 	// different albums among the proposed.
-	Proposed    int `json:"proposed"`
-	Albums      int `json:"proposed_albums"`
-	New         int `json:"proposed_new_albums"`
-	SeveralOurs int `json:"proposed_albums_with_several_of_ours"`
-	Reissues    int `json:"later_pressing_only"`
-	SameYear    int `json:"later_pressing_same_year"`
-	Unclear     int `json:"order_unclear"`
-	Unsupported int `json:"stored_and_not_in_download"`
+	Proposed        int `json:"proposed"`
+	Albums          int `json:"proposed_albums"`
+	New             int `json:"proposed_new_albums"`
+	SeveralOurs     int `json:"proposed_albums_with_several_of_ours"`
+	Reissues        int `json:"later_pressing_only"`
+	SameYear        int `json:"later_pressing_same_year"`
+	Unclear         int `json:"order_unclear"`
+	UnclearSameYear int `json:"order_unclear_same_year"`
+	Unsupported     int `json:"stored_and_not_in_download"`
 	// OtherStatus counts the missing labels that only pressings of another status
 	// have, such as withdrawn ones or bootlegs. They are in no list.
 	OtherStatus int `json:"only_on_pressings_that_do_not_count"`
