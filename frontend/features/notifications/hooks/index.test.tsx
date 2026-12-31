@@ -34,6 +34,7 @@ import {
   useDeleteFilter,
   useQuickCreateFilter,
   useUserNotifications,
+  useNotificationInbox,
   useUnreadNotificationCount,
   NOTIFICATION_LOG_SHARED_LIMIT,
 } from './index'
@@ -486,5 +487,39 @@ describe('useUnreadNotificationCount', () => {
     })
 
     expect(result.current).toBe(0)
+  })
+})
+
+// The bell and the inbox page read separate entries, so each must make the
+// backend's absolute links app paths itself.
+describe('notification links', () => {
+  beforeEach(() => {
+    mockApiRequest.mockReset()
+    mockApiRequest.mockResolvedValue({
+      notifications: [
+        {
+          id: 1,
+          entity_type: 'artist_show_alert',
+          entity_id: 10,
+          channel: 'in_app',
+          sent_at: '2026-12-31T12:00:00Z',
+          alert_show_url: 'https://www.psychichomily.com/shows/oneida',
+        },
+      ],
+      unread_count: 1,
+      has_more: false,
+    })
+  })
+
+  it.each([
+    ['bell', () => useUserNotifications()],
+    ['inbox page', () => useNotificationInbox()],
+  ])('are app paths in the %s', async (_surface, useSurface) => {
+    const { result } = renderHook(useSurface, { wrapper: createWrapper() })
+    await waitFor(() =>
+      expect(result.current.data?.notifications[0].alert_show_url).toBe(
+        '/shows/oneida'
+      )
+    )
   })
 })

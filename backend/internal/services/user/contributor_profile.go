@@ -123,16 +123,13 @@ func festivalsCreatedCounter(s *contracts.ContributionStats) *int64  { return &s
 // which is also the safe direction, and the disposition test forces whatever
 // counter it was meant to feed to record a position before it can ship.
 var contributionStatActions = map[string]contributionStatCounter{
-	// Moderation, not content creation.
-	"approve_show":          moderationActionsCounter,
-	"reject_show":           moderationActionsCounter,
-	"verify_venue":          moderationActionsCounter,
-	"approve_venue_edit":    moderationActionsCounter,
-	"reject_venue_edit":     moderationActionsCounter,
-	"dismiss_report":        moderationActionsCounter,
-	"resolve_report":        moderationActionsCounter,
-	"dismiss_artist_report": moderationActionsCounter,
-	"resolve_artist_report": moderationActionsCounter,
+	// Moderation, not content creation. Never an action named in
+	// contributionAdminHistoryOnlyActions: the count leaves those out.
+	"approve_show":       moderationActionsCounter,
+	"reject_show":        moderationActionsCounter,
+	"verify_venue":       moderationActionsCounter,
+	"approve_venue_edit": moderationActionsCounter,
+	"reject_venue_edit":  moderationActionsCounter,
 
 	// Content creation. PSY-618 moved edit_<type> rows to
 	// entity_edit_audit_logs, which is counted separately below.
@@ -363,14 +360,19 @@ func (s *ContributorProfileService) UpdatePrivacySettings(userID uint, settings 
 // one is a count of withheld rows published as arithmetic. The zero viewer is
 // the anonymous tier.
 //
-// TWO gated-entity counts here are deliberately NOT narrowed: reports_filed and
-// reports_resolved. Every counter's position, theirs included, is recorded in
+// ONE gated-entity count here is deliberately NOT narrowed: reports_filed.
+// Every counter's position, its own included, is recorded in
 // contributionStatDispositions in the test beside this file, and a counter added
 // over a gated entity fails that test until it records one.
 //
+// reports_resolved is never filled in: profiles leave out decisions on reports,
+// for every viewer.
+//
 // The counts therefore differ per caller, and nothing about this response may be
-// cached across credentials. An admin's totals are whole. THE PROFILE OWNER'S
-// ARE NOT, quite: a moderator reading their own profile loses the approve_show
+// cached across credentials. An admin's totals leave out no show for its
+// status. They do leave out other people's private collections,
+// contributionAdminHistoryOnlyActions and reports_resolved. THE PROFILE OWNER'S
+// LEAVE OUT SHOWS TOO: a moderator reading their own profile loses the approve_show
 // and reject_show rows naming shows they did not submit, and any tag vote on a
 // collection they can no longer see. The alternative is a per-caller special
 // case on a count whose whole purpose is to be the same rule the timeline
@@ -402,7 +404,8 @@ func (s *ContributorProfileService) GetContributionStats(userID uint, viewer con
 	// Narrowed by the TIMELINE'S OWN condition, from the same builder the
 	// timeline and the activity heatmap use, so the three surfaces cannot
 	// disagree about the same rows. The condition passes every row naming an
-	// entity type with no read-time rule.
+	// entity type with no read-time rule, unless its action is in
+	// contributionAdminHistoryOnlyActions.
 	auditVisible, auditVisibleArgs := contributionVisibilitySQL("audit_logs", viewer)
 	type actionCount struct {
 		Action string
@@ -536,13 +539,6 @@ func (s *ContributorProfileService) GetContributionStats(userID uint, viewer con
 	s.db.Model(&communitym.ArtistReport{}).Where("reported_by = ?", userID).Count(&artistReportsFiled)
 	stats.ReportsFiled = entityReportsFiled + showReportsFiled + artistReportsFiled
 
-	// Reports resolved (entity_reports reviewed by this user with resolved/dismissed status)
-	var entityReportsResolved, showReportsResolved, artistReportsResolved int64
-	s.db.Model(&communitym.EntityReport{}).Where("reviewed_by = ? AND status IN ?", userID, []string{"resolved", "dismissed"}).Count(&entityReportsResolved)
-	s.db.Model(&communitym.ShowReport{}).Where("reviewed_by = ? AND status IN ?", userID, []string{"resolved", "dismissed"}).Count(&showReportsResolved)
-	s.db.Model(&communitym.ArtistReport{}).Where("reviewed_by = ? AND status IN ?", userID, []string{"resolved", "dismissed"}).Count(&artistReportsResolved)
-	stats.ReportsResolved = entityReportsResolved + showReportsResolved + artistReportsResolved
-
 	// Social: followers and following via user_bookmarks with action = 'follow'
 	// (PSY-1496). Followers = other users who follow this user (entity_type=user).
 	// Following = catalog entities this user follows, not people.
@@ -572,7 +568,7 @@ func (s *ContributorProfileService) GetContributionStats(userID uint, viewer con
 		stats.FestivalsCreated + stats.ArtistsEdited + stats.ModerationActions +
 		stats.RevisionsMade + stats.PendingEditsSubmitted +
 		stats.TagVotesCast + stats.RelationshipVotesCast + stats.RequestVotesCast +
-		stats.CollectionItemsAdded + stats.ReportsFiled + stats.ReportsResolved
+		stats.CollectionItemsAdded + stats.ReportsFiled
 
 	return stats, nil
 }
@@ -676,10 +672,10 @@ var contributionCollectionActions = map[string]contributionCollectionIDKind{
 	"remove_collection_tag":     collectionIDIsCollection,
 
 	// handlers/community/entity_report.go. Each stores the REPORTED entity's
-	// type and id, so a reported collection produces a collection-typed row.
-	"report_collection":     collectionIDIsCollection,
-	"resolve_entity_report": collectionIDIsCollection,
-	"dismiss_entity_report": collectionIDIsCollection,
+	// type and id, so a reported collection produces a collection-typed row. The
+	// decisions on such a report have no entry: they are refused before this map
+	// is read, by contributionAdminHistoryOnlyActions.
+	"report_collection": collectionIDIsCollection,
 
 	// handlers/engagement. Both families store the COMMENTED-ON or SUBSCRIBED-TO
 	// entity's type and id, so a collection produces a collection-typed row.
@@ -937,10 +933,9 @@ var contributionMetadataKeys = map[string][]string{
 	"accept_link_suggestion":            nil,
 	"reject_link_suggestion":            nil,
 
-	// handlers/community, reports and requests. report_id, report_type and
-	// notes are the moderation queue's own fields, and show_id on the three
-	// show report actions names a show that may be gated while the row itself
-	// is typed "show_report" and passes every entity-type arm untouched.
+	// handlers/community, reports and requests. The five report decisions are
+	// in contributionAdminHistoryOnlyActions, so their rows are not served at
+	// all; the entries record that their metadata is not publishable either.
 	"resolve_entity_report":    nil,
 	"dismiss_entity_report":    nil,
 	"dismiss_report":           nil,
@@ -1050,15 +1045,28 @@ func projectContributionMetadata(action string, metadata map[string]interface{})
 }
 
 // contributionAdminHistoryOnlyActions are the audit actions no contribution
-// surface serves to anyone, the actor included.
+// surface serves to anyone, the actor included: not the timeline, the activity
+// heatmap or a count. The admin audit log lists them.
 //
-// The show gate alone does not cover them: it reads the show's status NOW, so a
-// show that was hidden and then published again would tell every reader it had
-// once been hidden, and who hid it.
+// Each group is here because no entity gate covers it.
 var contributionAdminHistoryOnlyActions = []string{
+	// Show visibility changes. The show gate reads the show's status NOW, so a
+	// show that was hidden and then published again would tell every reader it
+	// had once been hidden, and who hid it.
 	"unpublish_show",
 	"make_show_private",
 	"publish_show",
+
+	// Decisions on reports. They are between the admins, whatever the reported
+	// entity's own visibility is.
+	"dismiss_report",
+	"resolve_report",
+	"resolve_report_with_flag",
+	"dismiss_entity_report",
+	"resolve_entity_report",
+	// No writer produces these two; stored rows can carry them.
+	"dismiss_artist_report",
+	"resolve_artist_report",
 }
 
 // contributionVisibilitySQL returns the condition that decides ONE row of an
