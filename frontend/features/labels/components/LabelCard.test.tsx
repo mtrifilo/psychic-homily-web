@@ -55,10 +55,18 @@ describe('LabelCard', () => {
     expect(screen.queryByText(/,/)).not.toBeInTheDocument()
   })
 
-  it('renders the status badge', () => {
-    render(<LabelCard label={makeLabel({ status: 'defunct' })} />)
-    expect(screen.getByText('Defunct')).toBeInTheDocument()
-  })
+  it.each(['compact', 'comfortable', 'expanded'] as const)(
+    'says nothing about the status in %s density',
+    density => {
+      for (const status of ['active', 'defunct']) {
+        const { container, unmount } = render(
+          <LabelCard label={makeLabel({ status })} density={density} />
+        )
+        expect(container).not.toHaveTextContent(/active|defunct/i)
+        unmount()
+      }
+    }
+  )
 
   it('pluralizes artist and release counts', () => {
     render(<LabelCard label={makeLabel({ artist_count: 12, release_count: 340 })} />)
@@ -73,13 +81,12 @@ describe('LabelCard', () => {
   })
 
   describe('compact density', () => {
-    it('renders the name link and status but only the artist count', () => {
+    it('renders the name link but only the artist count', () => {
       render(<LabelCard label={makeLabel()} density="compact" />)
       expect(screen.getByRole('link', { name: 'Sub Pop' })).toHaveAttribute(
         'href',
         '/labels/sub-pop'
       )
-      expect(screen.getByText('Active')).toBeInTheDocument()
       expect(screen.getByText('12 artists')).toBeInTheDocument()
       // Compact view does not surface the release count.
       expect(screen.queryByText('340 releases')).not.toBeInTheDocument()
@@ -87,10 +94,9 @@ describe('LabelCard', () => {
   })
 
   describe('expanded density', () => {
-    it('renders name, status, location, and both counts', () => {
+    it('renders name, location, and both counts', () => {
       render(<LabelCard label={makeLabel()} density="expanded" />)
       expect(screen.getByText('Sub Pop')).toBeInTheDocument()
-      expect(screen.getByText('Active')).toBeInTheDocument()
       expect(screen.getByText('Seattle, WA')).toBeInTheDocument()
       expect(screen.getByText('12 artists')).toBeInTheDocument()
       expect(screen.getByText('340 releases')).toBeInTheDocument()

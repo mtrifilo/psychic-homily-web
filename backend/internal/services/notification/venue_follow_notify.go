@@ -670,7 +670,7 @@ func (s *NotificationFilterService) loadVenueAlertBatch(key venueAlertGroupKey) 
 	return &venueAlertBatch{
 		key:       key,
 		venueName: venue.Name,
-		venueURL:  venueAlertDayURL(s.frontendURL, venue.Slug, venue.ID, key.AlertDay),
+		venueURL:  s.frontendURL + venueAlertDayPath(venue.Slug, venue.ID, key.AlertDay),
 		loc:       loc,
 		shows:     members,
 		resolved:  resolved,
@@ -1247,18 +1247,19 @@ func buildVenueShowAlertEmailHTML(
 	return emailShell("VENUE ALERT · NEW SHOWS", body)
 }
 
-// entityURL builds a public entity URL with the slug-then-id fallback every
-// link builder in this package needs.
+// entityPath is an entity page's root-relative path, with the slug-then-id
+// fallback every link builder in this package needs. An inbox row links with
+// the path as it is; an email puts the frontend's origin in front.
 //
 // Entity slugs are NULLABLE and GenerateSlug can return "", and "/venues/" with
 // an empty slug resolves to the INDEX rather than 404ing — so a link built
 // without this check silently sends the reader to a listing page and looks like
 // the alert pointed at nothing.
-func entityURL(frontendURL, segment string, slug *string, id uint) string {
+func entityPath(segment string, slug *string, id uint) string {
 	if slug != nil && *slug != "" {
-		return fmt.Sprintf("%s/%s/%s", frontendURL, segment, *slug)
+		return fmt.Sprintf("/%s/%s", segment, *slug)
 	}
-	return fmt.Sprintf("%s/%s/%d", frontendURL, segment, id)
+	return fmt.Sprintf("/%s/%d", segment, id)
 }
 
 // venueAlertDayFragmentPrefix starts the fragment that names a venue alert's
@@ -1269,13 +1270,13 @@ func entityURL(frontendURL, segment string, slug *string, id uint) string {
 // together.
 const venueAlertDayFragmentPrefix = "added-"
 
-// venueAlertDayURL is the venue page link every venue-alert surface uses: the
+// venueAlertDayPath is the venue page path every venue-alert surface uses: the
 // inbox row's venue name, its over-cap last line, and the email's "View venue"
 // button. The fragment carries the alert's day (YYYY-MM-DD, venue-local), so
 // the page can mark the shows announced that day.
 //
 // A fragment, not a query parameter: it never reaches the server, so the page's
 // request, its cache entry and its canonical URL are the bare venue URL's.
-func venueAlertDayURL(frontendURL string, slug *string, venueID uint, alertDay string) string {
-	return entityURL(frontendURL, "venues", slug, venueID) + "#" + venueAlertDayFragmentPrefix + alertDay
+func venueAlertDayPath(slug *string, venueID uint, alertDay string) string {
+	return entityPath("venues", slug, venueID) + "#" + venueAlertDayFragmentPrefix + alertDay
 }

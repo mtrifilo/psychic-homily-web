@@ -38,7 +38,6 @@ export const LABEL_LIST_FIRST_SCREEN_KEY = labelQueryKeys.list({
  */
 export const LABEL_LIST_FIRST_SCREEN_DEFEATING_PARAMS = [
   'page',
-  'status',
   'tags',
   'tag_match',
 ] as const

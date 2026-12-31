@@ -491,8 +491,8 @@ describe('useUnreadNotificationCount', () => {
   })
 })
 
-// The bell and the inbox page read separate entries, so each must make the
-// backend's absolute links app paths itself.
+// The bell and the inbox page read separate entries, so each must reduce
+// an older backend's full addresses to app paths itself.
 describe('notification links', () => {
   beforeEach(() => {
     mockApiRequest.mockReset()

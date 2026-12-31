@@ -35,10 +35,7 @@ export const LABEL_STATUS_LABELS: Record<LabelStatus, string> = {
 /** All valid label statuses for filter dropdowns */
 export const LABEL_STATUSES: LabelStatus[] = ['active', 'inactive', 'defunct']
 
-/**
- * The status filter a page address asks for, or null for none. The API refuses
- * an unknown status, so an old or mistyped link must read as unfiltered.
- */
+/** `raw` as a status the API's filter accepts, or null for any other value. */
 export function parseLabelStatus(raw: string | null): LabelStatus | null {
   return LABEL_STATUSES.find(status => status === raw) ?? null
 }
