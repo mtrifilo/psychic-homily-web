@@ -1,6 +1,7 @@
 import { cache } from 'react'
 import type { Metadata } from 'next'
 import { JsonLd } from '@/components/seo/JsonLd'
+import { OG_SIZE } from '@/lib/og/brand'
 import { SITE_URL } from '@/lib/seo/siteMetadata'
 import { SceneWindowView } from './components/SceneWindowView'
 import { resolveShowTimezone } from '@/lib/utils/formatters'
@@ -196,11 +197,14 @@ export async function buildSceneWindowMetadata(
   // The alt is the card's own: the card counts the whole week and the
   // description counts the weekend, so the description would misread it.
   //
-  // A window spanning several weeks advertises none: any one week's card would
-  // misdescribe it.
-  const images = data.isoWeek
+  // A weekend that cannot name its week falls back to the site-wide image,
+  // because this `openGraph` object replaces the root layout's and its image.
+  // The four-week window advertises none: any one week's card would misdescribe
+  // it.
+  const weekendImages = data.isoWeek
     ? sceneDetailOgImages(data.slug, data.isoWeek, SCENE_WEEK_OG_ALT)
-    : undefined
+    : [{ url: '/og-image.jpg', width: OG_SIZE.width, height: OG_SIZE.height, alt: 'Psychic Homily' }]
+  const images = window === 'this-weekend' ? weekendImages : undefined
 
   return {
     title,

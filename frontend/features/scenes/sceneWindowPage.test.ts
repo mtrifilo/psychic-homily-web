@@ -392,14 +392,14 @@ describe('buildSceneWindowMetadata share image', () => {
 
   // The data cache serves the old body once while it refreshes, so the first
   // request on a Monday morning can still hold the week that just ended.
-  it('advertises no card when the payload is a week that has ended', async () => {
-    const { meta, shown } = await weekendShare(
+  it('falls back to the site-wide image when the payload is a week that has ended', async () => {
+    const { image, shown } = await weekendShare(
       payload('2026-W34', '2026-08-17'),
       new Date('2026-08-24T10:00:00-07:00')
     )
 
     expect(shown).toEqual([])
-    expect(meta.openGraph).not.toHaveProperty('images')
+    expect(image?.url).toBe('/og-image.jpg')
   })
 
   // Four weeks span several cards, and any one of them would misdescribe it.

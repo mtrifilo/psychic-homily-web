@@ -3,7 +3,8 @@ import { OG_CONTENT_TYPE, OG_SIZE } from '@/lib/og/brand'
 import { SITE_URL } from '@/lib/seo/siteMetadata'
 
 /**
- * The archived-week card URL the rolling scene page advertises.
+ * The archived-week card URL the rolling scene page and `/this-weekend`
+ * advertise.
  *
  * A rolling URL's own `opengraph-image` never changes (Next hashes the route
  * source, not the week), and third-party unfurl caches key on that URL far
@@ -16,7 +17,8 @@ export function sceneDetailOgImageUrl(slug: string, isoWeek: string): string {
 }
 
 /**
- * The `openGraph.images` descriptor for the scene detail route.
+ * The `openGraph.images` descriptor for the scene detail route and for
+ * `/this-weekend`.
  *
  * Setting `images` explicitly suppresses the file convention, so width / height
  * / type / alt have to be supplied here. Callers must OMIT `twitter.images` so
