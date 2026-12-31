@@ -6,6 +6,11 @@ import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { BracketLink, DenseTable, SectionHeader, formatCount } from '@/components/shared'
+import { BRACKET_TAP_TARGET_CLASS } from '@/components/shared/showAllLink'
+import {
+  STACKED_OFF_LINE,
+  stackedLayout,
+} from '@/components/shared/stackedTable'
 import { useRadioShows } from '../hooks/useRadioShows'
 import { airDateCellText } from './AirDateCell'
 import type { RadioShowListItem } from '../types'
@@ -15,8 +20,15 @@ const COLLAPSED_ROW_COUNT = 10
 /** Rows each "Show next" adds. */
 const ROWS_PER_STEP = 50
 
-/** Below `sm`, a 44px tall tap target for a footer control. */
-const PHONE_TAP_TARGET_CLASS = 'max-sm:min-h-11 max-sm:items-center'
+/**
+ * A stacked row is a block, not a grid, so that host and schedule flow as one
+ * wrapping line of text. The date and the count are positioned against its
+ * right edge: the right padding is their column, and the minimum height is
+ * what their two lines need.
+ */
+const LAYOUT = stackedLayout(
+  'max-sm:relative max-sm:isolate max-sm:block max-sm:min-h-13 max-sm:pr-24 max-sm:leading-5 max-sm:wrap-anywhere'
+)
 
 /** The directory's one definition of "active" (count, dimming): the
  * janitor-maintained lifecycle signal — dormant and retired shows are the
@@ -38,6 +50,9 @@ interface StationShowsDirectoryProps {
  *
  * The list endpoint returns every show in one response, so opening the list a
  * step at a time is a client-side slice with no fetch and no loading state.
+ *
+ * Below `sm` each row stacks: name, host with schedule, and genres on the left,
+ * the latest playlist's date over the episode count on the right.
  */
 export function StationShowsDirectory({
   stationId,
@@ -93,7 +108,7 @@ export function StationShowsDirectory({
   return (
     <section aria-label="Shows">
       <SectionHeader
-        title="Shows — active first, sorted by latest playlist"
+        title="Shows: active first, sorted by latest playlist"
         as="h2"
         size="md"
       />
@@ -110,18 +125,18 @@ export function StationShowsDirectory({
 
       {!isLoading && shows.length > 0 && (
         <>
-          <DenseTable variant="bare">
-            <thead>
-              <tr>
-                <th>Show</th>
-                <th>Host</th>
-                <th>Schedule</th>
-                <th>Genres</th>
-                <th className="whitespace-nowrap w-16">Last</th>
-                <th className="text-right w-12">Eps</th>
+          <DenseTable variant="bare" {...LAYOUT.table}>
+            <thead {...LAYOUT.head}>
+              <tr {...LAYOUT.headRow}>
+                <th {...LAYOUT.columnHeader}>Show</th>
+                <th {...LAYOUT.columnHeader}>Host</th>
+                <th {...LAYOUT.columnHeader}>Schedule</th>
+                <th {...LAYOUT.columnHeader}>Genres</th>
+                <th {...LAYOUT.columnHeader} className="whitespace-nowrap w-16">Last</th>
+                <th {...LAYOUT.columnHeader} className="text-right w-12">Eps</th>
               </tr>
             </thead>
-            <tbody ref={rowsRef}>
+            <tbody ref={rowsRef} {...LAYOUT.body}>
               {visible.map(show => (
                 <ShowRow key={show.id} show={show} stationSlug={stationSlug} />
               ))}
@@ -149,14 +164,14 @@ export function StationShowsDirectory({
                     ref={showNextRef}
                     label={`Show next ${nextCount} →`}
                     onClick={showNext}
-                    className={PHONE_TAP_TARGET_CLASS}
+                    className={BRACKET_TAP_TARGET_CLASS}
                   />
                 )}
                 {visible.length > COLLAPSED_ROW_COUNT && (
                   <BracketLink
                     label="Show fewer"
                     onClick={showFewer}
-                    className={PHONE_TAP_TARGET_CLASS}
+                    className={BRACKET_TAP_TARGET_CLASS}
                   />
                 )}
               </div>
@@ -186,24 +201,76 @@ function ShowRow({
   const genres = (show.genre_tags ?? []).slice(0, 3).join(' · ')
 
   return (
-    <tr className={cn(!isLifecycleActive(show) && 'opacity-60')}>
-      <td>
+    <tr
+      {...LAYOUT.row}
+      className={cn(
+        LAYOUT.row.className,
+        !isLifecycleActive(show) && 'opacity-60'
+      )}
+    >
+      <td {...LAYOUT.cell} className="max-sm:block">
+        {/* Stacked, the link's overlay makes the whole row its tap area. The
+            z-index puts it above the positioned date and count. */}
         <Link
           href={`/radio/${stationSlug}/${show.slug}`}
-          className="font-medium text-foreground hover:text-link transition-colors"
+          className="font-medium text-foreground hover:text-link transition-colors max-sm:after:absolute max-sm:after:inset-0 max-sm:after:z-10"
         >
           {show.name}
         </Link>
       </td>
-      <td className="text-muted-foreground">{show.host_name ?? '—'}</td>
-      <td className="whitespace-nowrap font-data text-xs text-muted-foreground">
-        {show.schedule_display ?? '—'}
+      <td
+        {...LAYOUT.cell}
+        className={cn(
+          'text-muted-foreground max-sm:inline',
+          !show.host_name && STACKED_OFF_LINE
+        )}
+      >
+        {show.host_name || '—'}
       </td>
-      <td className="font-data text-xs text-muted-foreground">{genres || '—'}</td>
-      <td className="whitespace-nowrap font-data text-xs uppercase text-muted-foreground">
+      <td
+        {...LAYOUT.cell}
+        className={cn(
+          'whitespace-nowrap font-data text-xs text-muted-foreground max-sm:inline max-sm:whitespace-normal max-sm:leading-5',
+          !show.schedule_display && STACKED_OFF_LINE
+        )}
+      >
+        {show.host_name && show.schedule_display && (
+          <span aria-hidden="true" className="font-sans text-sm sm:hidden">
+            {'\u00a0· '}
+          </span>
+        )}
+        {show.schedule_display || '—'}
+      </td>
+      <td
+        {...LAYOUT.cell}
+        className={cn(
+          'font-data text-xs text-muted-foreground max-sm:mt-0.5 max-sm:block',
+          !genres && STACKED_OFF_LINE
+        )}
+      >
+        {genres || '—'}
+      </td>
+      <td
+        {...LAYOUT.cell}
+        className={cn(
+          'whitespace-nowrap font-data text-xs uppercase text-muted-foreground max-sm:absolute max-sm:top-2.5 max-sm:right-0',
+          !lastDate && STACKED_OFF_LINE
+        )}
+      >
         {lastDate || '—'}
       </td>
-      <td className="text-right text-muted-foreground">{show.episode_count}</td>
+      <td
+        {...LAYOUT.cell}
+        className={cn(
+          'text-right text-muted-foreground max-sm:absolute max-sm:right-0 max-sm:whitespace-nowrap max-sm:font-data max-sm:text-xs',
+          lastDate ? 'max-sm:top-7' : 'max-sm:top-2.5'
+        )}
+      >
+        {show.episode_count}
+        <span className="sm:hidden">
+          {show.episode_count === 1 ? ' episode' : ' episodes'}
+        </span>
+      </td>
     </tr>
   )
 }

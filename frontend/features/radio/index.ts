@@ -86,6 +86,12 @@ export {
   ArtistHops,
   // PSY-1298/1306: shared date + viewer-local time cell + its text composer
   AirDateCellContent,
+  // The stacked phone row the playlist tables share
+  PlayedCell,
+  STACKED_DATE_CELL_CLASS,
+  STACKED_LINE_CELL_CLASS,
+  STACKED_PLAYLIST_LAYOUT,
+  TracksCell,
   // PSY-1050: station-page rebuild (The Dial, Option A)
   StationOnAirBox,
   StationPlaylistsFeed,
