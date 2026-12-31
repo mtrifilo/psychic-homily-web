@@ -41,13 +41,14 @@ import { cn } from '@/lib/utils'
 const ALERTS_SCROLL_MT = SETTINGS_ANCHOR_SCROLL_MT
 
 /**
- * Width of one channel column. On a phone it is 56px, and grows with the text
- * size (`em`) once the reader's larger text would no longer fit in that. The
- * `em` resolves where the variable is used, so the column heads and the
- * descriptions have to keep the same font size.
+ * Width of one channel column. On a phone it is 56px at the default text size.
+ * With larger text it grows to fit the widest word a cell shows, "Unknown"
+ * (`em`), but never past 22% of the screen, which leaves the titles beside it
+ * most of the row. The `em` resolves where the variable is used, so the column
+ * heads and the descriptions have to keep the same font size.
  */
 const CHANNEL_WIDTH =
-  '[--channel-width:max(3.5rem,4em)] sm:[--channel-width:90px]'
+  '[--channel-width:min(max(56px,4.6em),22vw)] sm:[--channel-width:90px]'
 
 /** The table layout is fixed, so the cells below take their head's width. */
 const CHANNEL_HEAD =
@@ -61,9 +62,19 @@ const CHANNEL_HEAD =
 const DESCRIPTION_SPAN =
   'max-sm:relative max-sm:mr-[calc(-2*var(--channel-width))]'
 
-/** A 40 by 40 tap area on phones, centred on the box and painting nothing. */
+/**
+ * On a phone the first line of a row is a 40px band: the box's tap area, the
+ * channel cell's content and the title's minimum height. They have to stay
+ * equal, or the description, which starts below the title, runs into the boxes
+ * and their tap areas when a title fits on one line.
+ *
+ * The tap area is centred on the box and paints nothing.
+ */
 const BOX_TAP_AREA =
   'max-sm:relative max-sm:after:absolute max-sm:after:top-1/2 max-sm:after:left-1/2 max-sm:after:size-10 max-sm:after:-translate-1/2'
+const CHANNEL_BAND =
+  'max-sm:flex max-sm:h-10 max-sm:items-center max-sm:justify-center'
+const TITLE_BAND = 'max-sm:min-h-10 max-sm:pt-2.5 max-sm:pr-[12px] max-sm:break-words'
 
 /**
  * One channel cell. Six shapes, and the differences all matter, because a
@@ -192,14 +203,10 @@ function ChannelCellView({
   )
 }
 
-/**
- * On a phone the content sits in a 40px band at the top of the cell, level with
- * the first line of the row's title.
- */
 function ChannelTableCell(props: { cell: ChannelCell; label: string }) {
   return (
     <td className="pt-1 pb-3 text-center align-top sm:py-3 sm:align-middle">
-      <span className="max-sm:flex max-sm:h-10 max-sm:items-center max-sm:justify-center">
+      <span className={CHANNEL_BAND}>
         <ChannelCellView {...props} />
       </span>
     </td>
@@ -499,7 +506,7 @@ export function AlertSettings() {
                       scope="row"
                       className="pt-1 pb-3 text-left align-top font-normal sm:py-3 sm:pr-6 sm:align-middle"
                     >
-                      <span className="block text-sm font-medium max-sm:min-h-10 max-sm:pt-2.5 max-sm:pr-3 max-sm:break-words">
+                      <span className={cn('block text-sm font-medium', TITLE_BAND)}>
                         {row.title}
                       </span>
                       <span

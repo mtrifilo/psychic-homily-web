@@ -284,19 +284,56 @@ describe('AlertSettings', () => {
   })
 
   // Another `display` on a table part makes some browsers drop its row, header
-  // or cell role. jsdom does no layout and would still report the roles, so the
-  // classes are what a test can hold.
-  it('puts no display utility on any table part, at any width', () => {
+  // or cell role, and positioning one changes its `display` too. jsdom does no
+  // layout and would still report the roles, so the classes are what a test can
+  // hold. The first column head is for screen readers only.
+  it('puts no display or positioning utility on a table part, at any width', () => {
     renderWithProviders(<AlertSettings />)
 
     const table = screen.getByRole('table')
-    const parts = [table, ...table.querySelectorAll('thead, tbody, tr, th, td')]
-    const display =
-      /^(?:[^\s]+:)?(?:block|inline|inline-block|flex|inline-flex|grid|inline-grid|contents|flow-root|hidden|list-item)$/
+    const parts = [
+      table,
+      ...table.querySelectorAll('thead, tbody, tr, th, td'),
+    ].filter(part => part !== screen.getByRole('columnheader', { name: 'Alert' }))
+    const layout =
+      /^(?:\S+:)?!?(?:block|inline|inline-block|flex|inline-flex|grid|inline-grid|contents|flow-root|hidden|list-item|sr-only|absolute|fixed|float-\S+|\[display:\S+\])!?$/
 
     expect(parts.length).toBeGreaterThan(20)
     for (const part of parts) {
-      expect([...part.classList].filter(name => display.test(name))).toEqual([])
+      expect([...part.classList].filter(name => layout.test(name))).toEqual([])
+    }
+  })
+
+  it('gives every box the enlarged tap area on phones', () => {
+    renderWithProviders(<AlertSettings />)
+
+    const boxes = screen.getAllByRole('checkbox')
+    expect(boxes).toHaveLength(7)
+    for (const box of boxes) {
+      expect(box).toHaveClass(
+        'max-sm:relative',
+        'max-sm:after:absolute',
+        'max-sm:after:size-10'
+      )
+    }
+  })
+
+  // The description reaches under both box columns only while its margin and
+  // the column heads read the same width.
+  it('takes the column width and the description margin from one variable', () => {
+    renderWithProviders(<AlertSettings />)
+
+    const table = screen.getByRole('table')
+    expect(table.className).toContain('[--channel-width:')
+    for (const name of ['In-app', 'Email']) {
+      expect(screen.getByRole('columnheader', { name })).toHaveClass(
+        'w-(--channel-width)'
+      )
+    }
+    for (const header of within(table).getAllByRole('rowheader')) {
+      expect(header.lastElementChild).toHaveClass(
+        'max-sm:mr-[calc(-2*var(--channel-width))]'
+      )
     }
   })
 
