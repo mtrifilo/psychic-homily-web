@@ -47,6 +47,8 @@ const mockShowUpdate = {
   reset: vi.fn(),
 }
 
+const mockRefreshAfterUpdate = vi.fn()
+
 interface MockVenue {
   id: number
   slug: string
@@ -75,6 +77,7 @@ vi.mock('../hooks/useShowSubmit', () => ({
 
 vi.mock('../hooks/useShowUpdate', () => ({
   useShowUpdate: () => mockShowUpdate,
+  useRefreshAfterShowUpdate: () => mockRefreshAfterUpdate,
 }))
 
 // Return at least one search result so ArtistInput's dropdown can transition
@@ -2563,7 +2566,7 @@ describe('ShowForm: an edit that leaves an artist without shows', () => {
     })
     const onSuccess = vi.fn()
     const user = userEvent.setup()
-    renderWithProviders(
+    const { unmount } = renderWithProviders(
       <ShowForm mode="edit" initialData={makeShow()} onSuccess={onSuccess} />
     )
     await user.click(screen.getByRole('button', { name: /save changes/i }))
@@ -2572,7 +2575,8 @@ describe('ShowForm: an edit that leaves an artist without shows', () => {
     })
     expect(dialog).toHaveTextContent('Left Behind')
     expect(onSuccess).not.toHaveBeenCalled()
-    return { user, onSuccess }
+    expect(mockRefreshAfterUpdate).not.toHaveBeenCalled()
+    return { user, onSuccess, unmount }
   }
 
   it('asks about the artist, and finishes once the answer is to keep it', async () => {
@@ -2580,6 +2584,13 @@ describe('ShowForm: an edit that leaves an artist without shows', () => {
     await user.click(screen.getByRole('button', { name: 'Keep All' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(onSuccess).toHaveBeenCalledTimes(1)
+    expect(mockRefreshAfterUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('refetches when the form goes away with the question open', async () => {
+    const { unmount } = await saveLeavingAnOrphan()
+    unmount()
+    expect(mockRefreshAfterUpdate).toHaveBeenCalledTimes(1)
   })
 
   it('finishes when the dialog is dismissed', async () => {

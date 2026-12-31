@@ -1032,7 +1032,8 @@ describe('name-only acts and party nights', () => {
     expect(repeated(plain('Host'), plain(' HOST '), plain('host'))).toEqual([1, 2])
     expect(repeated(plain('Ödlan'), band('X'), plain('ödlan'))).toEqual([2])
     expect(repeated(plain('Host'), plain('Host  DJ'), plain('Hóst'))).toEqual([])
-    // The API lowers a final sigma like any other one.
+    // The API lowers a final sigma like any other one, and İ to a plain i.
+    expect(repeated(plain('DJ İpek'), plain('dj ipek'))).toEqual([1])
     expect(repeated(plain('ΝΙΚΟΣ'), plain('Νίκος'), plain('Νικος'))).toEqual([])
     // An artist of the same name, two artists, and blank rows are not its case.
     expect(repeated(plain('Host'), band('Host'), band('Host'))).toEqual([])

@@ -57,7 +57,7 @@ vi.mock('@/lib/errors', () => ({
 }))
 
 // Import hooks after mocks are set up
-import { useShowUpdate } from './useShowUpdate'
+import { useRefreshAfterShowUpdate, useShowUpdate } from './useShowUpdate'
 import type { ShowUpdate } from './useShowUpdate'
 
 
@@ -132,6 +132,28 @@ describe('useShowUpdate', () => {
     expect(mockInvalidateShows).toHaveBeenCalled()
     expect(mockInvalidateArtists).toHaveBeenCalled()
     expect(mockInvalidateVenues).toHaveBeenCalled()
+  })
+
+  it('leaves the refetch to the caller when artists are left without shows', async () => {
+    mockApiRequest.mockResolvedValueOnce({
+      id: 1,
+      orphaned_artists: [{ id: 12, name: 'Left Behind', slug: 'left-behind' }],
+    })
+    const { result } = renderHook(
+      () => ({ update: useShowUpdate(), refresh: useRefreshAfterShowUpdate() }),
+      { wrapper: createWrapper() }
+    )
+
+    await act(async () => {
+      result.current.update.mutate({ showId: 1, updates: { artists: [] } })
+    })
+    await waitFor(() => expect(result.current.update.isSuccess).toBe(true))
+    expect(mockInvalidateShows).not.toHaveBeenCalled()
+
+    result.current.refresh()
+    expect(mockInvalidateShows).toHaveBeenCalledTimes(1)
+    expect(mockInvalidateArtists).toHaveBeenCalledTimes(1)
+    expect(mockInvalidateVenues).toHaveBeenCalledTimes(1)
   })
 
   it('sends partial updates correctly', async () => {
