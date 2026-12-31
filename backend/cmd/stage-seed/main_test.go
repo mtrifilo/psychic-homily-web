@@ -30,6 +30,8 @@ const testDay = "2026-12-12"
 
 func strPtr(s string) *string { return &s }
 
+func intPtr(n int) *int { return &n }
+
 // ─── Without a database ──────────────────────────────────────────────────────
 
 func TestParseJob(t *testing.T) {
