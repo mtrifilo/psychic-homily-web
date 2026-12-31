@@ -10,7 +10,8 @@
 # It prints setting names and shapes, never a value, with one exception: the
 # on/off value of a switch (0, 1, true, false). A shape is: not set, empty, a
 # switch, a number, text, or web addresses with their count and form (scheme,
-# www, port, local computer, trailing slash).
+# www, port, local computer, trailing slash). Stray spaces are named, because
+# the backend compares switches and list entries exactly.
 #
 # It can't see two texts or two addresses that differ only in content, such as a
 # production setting that names stage's address. It doesn't read Vercel.
@@ -31,11 +32,11 @@ set -euo pipefail
 # name | stage's shape | production's shape | reason
 # A listed setting whose shape changes is reported again.
 KNOWN='
-CORS_ALLOWED_ORIGINS|list: text, 5 entries|5 web addresses: http local port, https, https www|each site names its own addresses
+CORS_ALLOWED_ORIGINS|addresses: 1 http local port, 2 https, 1 https www, 1 other|addresses: 1 http local port, 2 https, 2 https www|each site names its own addresses; stage also lists a pattern, which the code ignores
 DISABLE_RADIO_FETCH|switch 1|not set|only production polls the radio stations
 RATE_LIMIT_TRUSTED_PROXY_HOPS|not set|number|stage uses the default in the code
 SENTRY_READ_TOKEN|not set|text|only production reads Sentry to send notices
-WEBAUTHN_RP_ORIGINS|1 web address: https|2 web addresses: https, https www|only production has a www address
+WEBAUTHN_RP_ORIGINS|addresses: 1 https|addresses: 1 https, 1 https www|only production has a www address
 '
 
 fail() { echo "ERROR: $1" >&2; exit 3; }
@@ -49,16 +50,20 @@ read_settings() {
   json="$(railway variables --json -s "$1" -e "$2" 2>/dev/null)" ||
     fail "could not read $2's settings: is railway signed in, and this folder linked?"
   # Railway adds these itself, and they differ by nature.
-  json="$(jq -ce 'objects | with_entries(select(.key | startswith("RAILWAY_") | not)) | select(length > 0)' \
-    2>/dev/null <<<"$json")" || fail "railway returned no settings for $2"
+  # The CLI can answer for another environment than the one asked for.
+  json="$(printf '%s\n' "$json" | jq -ce --arg environment "$2" '
+    objects | select(.RAILWAY_ENVIRONMENT_NAME == $environment)
+    | with_entries(select(.key | startswith("RAILWAY_") | not)) | select(length > 0)' \
+    2>/dev/null)" || fail "railway returned no settings for $2"
   printf '%s\n' "$json"
 }
 
 stage="$(read_settings passionate-art stage)"
 production="$(read_settings psychic-homily-web production)"
 
-# Values reach jq on stdin: an argument would show in the process list.
-rows="$(jq -rs '
+# Values reach jq through a pipe: an argument would show in the process list,
+# and a here-string is a file on disk in this Mac's bash.
+rows="$(printf '%s\n%s\n' "$stage" "$production" | jq -rs '
   def trim: gsub("^\\s+|\\s+$"; "");
   def is_address: test("^https?://[^\\s,]+$");
   def form:
@@ -68,26 +73,27 @@ rows="$(jq -rs '
       (if test("^https?://[^/]*:[0-9]+(/|$)") then "port" else empty end),
       (if endswith("/") then "trailing slash" else empty end)
     ] | join(" ");
+  # Each form with how often it occurs: "2 https, 1 https www".
+  def forms: group_by(.) | map("\(length) \(.[0])") | join(", ");
   def shape:
     if . == null then "not set"
-    else tostring | trim
-      | if . == "" then "empty"
-        elif test("^(0|1|true|false)$"; "i") then "switch " + .
-        elif test("^[0-9]+$") then "number"
-        else (split(",") | map(trim)) as $parts
-          | if ($parts | all(is_address)) then
-              "\($parts | length) web address\(if ($parts | length) > 1 then "es" else "" end): "
-              + ($parts | map(form) | unique | join(", "))
-            elif ($parts | any(is_address)) then "list: text, \($parts | length) entries"
-            else "text" end
-        end
+    else tostring as $raw | ($raw | split(",")) as $entries
+      | ($raw | trim
+        | if . == "" then "empty"
+          elif test("^(0|1|true|false)$"; "i") then "switch " + .
+          elif test("^[0-9]+$") then "number"
+          elif ($entries | any(trim | is_address)) then
+            "addresses: " + ($entries | map(trim | if is_address then form else "other" end) | forms)
+          else "text" end)
+        + (if ($entries | any(. != trim)) and ($raw | trim | . != "")
+             and (($raw | . != trim) or ($entries | any(trim | is_address)))
+           then ", stray spaces" else "" end)
     end;
   .[0] as $stage | .[1] as $production
   | ($stage + $production | keys[]) as $name
   | ($stage[$name] | shape) as $s | ($production[$name] | shape) as $p
   | select($s != $p) | "\($name)|\($s)|\($p)"
-' <<<"$stage
-$production")" || fail "could not compare the settings"
+')" || fail "could not compare the settings"
 
 known=0
 new=0
