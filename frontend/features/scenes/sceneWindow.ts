@@ -247,7 +247,8 @@ export interface SceneWindowData {
   timezone: string | null
   /**
    * The ISO week that holds the whole window, from the payload its days came
-   * from. Null for a window that spans several, which no one week describes.
+   * from. Null for a window that spans several, which no one week describes,
+   * and for one with no days left to list.
    */
   isoWeek: string | null
   /** Day rows, already sliced to the window and capped. */

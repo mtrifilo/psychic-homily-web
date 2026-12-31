@@ -137,7 +137,10 @@ export const getSceneWindow = cache(
       city: first.city,
       state: first.state,
       timezone,
-      isoWeek: window === 'this-weekend' ? first.iso_week : null,
+      // Null too when no night of the weekend is left to list: the data cache can
+      // hand the first request after a rollover last week's payload, and that
+      // week's card must not go out under a link to this weekend.
+      isoWeek: window === 'this-weekend' && scoped.length > 0 ? first.iso_week : null,
       days,
       rendered,
       truncated,
