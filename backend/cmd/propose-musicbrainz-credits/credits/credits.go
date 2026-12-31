@@ -1,5 +1,6 @@
 // Package credits is the file propose-musicbrainz-credits writes: which artists
 // of ours the MusicBrainz download credits on an album of ours that lacks them.
+// apply-musicbrainz-credits reads it.
 package credits
 
 import (
@@ -48,6 +49,9 @@ const (
 
 // Reasons are in the order in which the first one of a credit is chosen.
 var Reasons = []Reason{NoID, UnknownID, SharedID, Excluded, SameName, OtherHasName, AlbumExcluded, AlbumUnsafe, AlbumUnconfirmed, Compilation, UnclearWord, UnconfirmedWord}
+
+// CompilationType is what MusicBrainz calls a compilation.
+const CompilationType = "Compilation"
 
 type Report struct {
 	DryRun      bool      `json:"dry_run"`
@@ -213,13 +217,14 @@ type Group struct {
 	WithNamesake int `json:"with_namesake"`
 }
 
-// Sample is drawn from the proposals, half from each role.
+// Sample is drawn from the proposals, half from each role. It is for a check by
+// hand, which fills in each verdict in a copy: apply-musicbrainz-credits refuses a
+// report with a verdict in it.
 type Sample struct {
 	Seed    uint64          `json:"seed"`
 	Credits []SampledCredit `json:"credits"`
 }
 
-// SampledCredit has a Verdict for a person to fill in.
 type SampledCredit struct {
 	Credit
 	Verdict string `json:"verdict"`

@@ -29,7 +29,7 @@ func TestParseOptions(t *testing.T) {
 }
 
 func TestCheckSaved(t *testing.T) {
-	good := change{ReleaseID: 1, ArtistID: 2, Role: mainRole, Position: 1}
+	good := change{ReleaseID: 1, ArtistID: 2, Role: mainRole, Position: 1, Before: []creditKey{{3, mainRole}}}
 	with := func(edit func(*change)) []change {
 		c := good
 		edit(&c)
@@ -37,12 +37,13 @@ func TestCheckSaved(t *testing.T) {
 	}
 	assert.NoError(t, checkSaved(mbtool.Record[change]{Kind: mbtool.KindSave, Changes: []change{good}}))
 	for name, r := range map[string]mbtool.Record[change]{
-		"an undo":        {Kind: mbtool.KindUndo, Changes: []change{good}},
-		"no album":       {Kind: mbtool.KindSave, Changes: with(func(c *change) { c.ReleaseID = 0 })},
-		"no artist":      {Kind: mbtool.KindSave, Changes: with(func(c *change) { c.ArtistID = 0 })},
-		"a place before": {Kind: mbtool.KindSave, Changes: with(func(c *change) { c.Position = -1 })},
-		"another role":   {Kind: mbtool.KindSave, Changes: with(func(c *change) { c.Role = "producer" })},
-		"twice":          {Kind: mbtool.KindSave, Changes: []change{good, good}},
+		"an undo":         {Kind: mbtool.KindUndo, Changes: []change{good}},
+		"no album":        {Kind: mbtool.KindSave, Changes: with(func(c *change) { c.ReleaseID = 0 })},
+		"no artist":       {Kind: mbtool.KindSave, Changes: with(func(c *change) { c.ArtistID = 0 })},
+		"the first place": {Kind: mbtool.KindSave, Changes: with(func(c *change) { c.Position = 0 })},
+		"none before":     {Kind: mbtool.KindSave, Changes: with(func(c *change) { c.Before = nil })},
+		"another role":    {Kind: mbtool.KindSave, Changes: with(func(c *change) { c.Role = "producer" })},
+		"twice":           {Kind: mbtool.KindSave, Changes: []change{good, good}},
 	} {
 		assert.Error(t, checkSaved(r), name)
 	}

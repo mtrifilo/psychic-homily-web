@@ -24,6 +24,13 @@ type change struct {
 	Name      string `json:"name"`
 	Role      string `json:"role"`
 	Position  int    `json:"position"`
+	// Before are the credits that the album had at the save.
+	Before []creditKey `json:"credits_before"`
+}
+
+type creditKey struct {
+	ArtistID uint   `json:"artist_id"`
+	Role     string `json:"role"`
 }
 
 // skip is a credit the source names that is left as it is.
@@ -157,10 +164,11 @@ WHERE ar.release_id IN @releases ORDER BY ar.release_id, ar.position, ar.artist_
 // credits of an album follow its own ones, in the order of MusicBrainz's credit.
 func planSave(proposed []credits.Credit, now stored) plan {
 	p := plan{Kind: mbtool.KindSave}
-	next := map[uint]int{}
+	next, before := map[uint]int{}, map[uint][]creditKey{}
 	for id, rows := range now.credits {
 		for _, c := range rows {
 			next[id] = max(next[id], c.Position+1)
+			before[id] = append(before[id], creditKey{c.ArtistID, c.Role})
 		}
 	}
 	proposed = slices.Clone(proposed)
@@ -173,7 +181,7 @@ func planSave(proposed []credits.Credit, now stored) plan {
 			p.Skips = append(p.Skips, skip{ReleaseID: release, Title: c.Album.Title, ArtistID: c.Artist.ArtistID, Name: c.Artist.Name, Reason: reason})
 			continue
 		}
-		p.Changes = append(p.Changes, change{ReleaseID: release, Title: c.Album.Title, ArtistID: c.Artist.ArtistID, Name: c.Artist.Name, Role: c.Role, Position: next[release]})
+		p.Changes = append(p.Changes, change{ReleaseID: release, Title: c.Album.Title, ArtistID: c.Artist.ArtistID, Name: c.Artist.Name, Role: c.Role, Position: next[release], Before: before[release]})
 		next[release]++
 	}
 	return p
@@ -249,20 +257,26 @@ func sameCredits(report []credits.CreditedNow, rows []storedCredit) bool {
 func describeCredits(rows []storedCredit) string {
 	var out []string
 	for _, c := range rows {
-		out = append(out, fmt.Sprintf("artist %d %q, %s, MusicBrainz id %q", c.ArtistID, c.Name, c.Role, c.MBID))
+		out = append(out, fmt.Sprintf("artist %d %q, %q, MusicBrainz id %q", c.ArtistID, c.Name, c.Role, c.MBID))
 	}
 	return cmp.Or(strings.Join(out, "; "), "none")
 }
 
-// planUndo plans to remove each saved credit that is still as it was saved.
+// planUndo plans to remove each saved credit that is still as it was saved, on
+// albums that still have the credits from before the save. Where one of those is
+// gone, a saved credit can stand for it: joining a joint entry into one of its
+// artists leaves only the credit that was saved for that artist.
 func planUndo(saved []change, now stored) plan {
 	p := plan{Kind: mbtool.KindUndo}
-	left := map[uint]int{}
-	for id, rows := range now.credits {
-		left[id] = len(rows)
-	}
 	for _, c := range saved {
-		_, exists := now.releases[c.ReleaseID]
+		release, exists := now.releases[c.ReleaseID]
+		// A person approves the names as they are now.
+		if exists {
+			c.Title = release.Title
+		}
+		if artist, has := now.artists[c.ArtistID]; has {
+			c.Name = artist.Name
+		}
 		at := slices.IndexFunc(now.credits[c.ReleaseID], func(has storedCredit) bool { return has.ArtistID == c.ArtistID && has.Role == c.Role })
 		reason := ""
 		switch {
@@ -272,23 +286,32 @@ func planUndo(saved []change, now stored) plan {
 			reason = "the album does not have this credit now: " + describeCredits(now.credits[c.ReleaseID])
 		case now.credits[c.ReleaseID][at].Position != c.Position:
 			reason = fmt.Sprintf("the credit was moved since, to place %d", now.credits[c.ReleaseID][at].Position)
-		case left[c.ReleaseID] == 1:
-			reason = "it is the only credit the album has left"
+		case !hasAll(now.credits[c.ReleaseID], c.Before):
+			reason = "a credit that the album had before the save is gone: it has " + describeCredits(now.credits[c.ReleaseID])
 		}
 		if reason != "" {
 			p.Skips = append(p.Skips, skip{ReleaseID: c.ReleaseID, Title: c.Title, ArtistID: c.ArtistID, Name: c.Name, Reason: reason})
 			continue
 		}
-		left[c.ReleaseID]--
 		p.Changes = append(p.Changes, c)
 	}
 	return p
 }
 
+func hasAll(rows []storedCredit, wanted []creditKey) bool {
+	for _, w := range wanted {
+		if !slices.ContainsFunc(rows, func(has storedCredit) bool { return has.ArtistID == w.ArtistID && has.Role == w.Role }) {
+			return false
+		}
+	}
+	return true
+}
+
 // lockCatalog closes the tables that a plan reads to other writers. A new album
 // with its place in a roundup needs the releases table, so that is closed too.
 // The order is the one in which the site writes an album and joins artists: the
-// artists last. Another one could deadlock with an editor's request.
+// artists last. Deleting or joining an artist at the same moment can still
+// deadlock; Postgres then ends one of the two, which may be the editor's request.
 func lockCatalog(tx *gorm.DB) error {
 	if err := tx.Exec(`LOCK TABLE releases, artist_releases, artists IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
 		return fmt.Errorf("locking the artists, albums and credits: %w", err)
@@ -341,8 +364,8 @@ func checkSaved(r mbtool.Record[change]) error {
 	for _, c := range r.Changes {
 		k := pair{c.ReleaseID, c.ArtistID}
 		switch {
-		case c.ReleaseID == 0 || c.ArtistID == 0 || c.Position < 0:
-			return errors.New("it has a credit without an album, an artist or a place")
+		case c.ReleaseID == 0 || c.ArtistID == 0 || c.Position < 1 || len(c.Before) == 0:
+			return errors.New("it has a credit without an album or an artist, or one that does not follow another")
 		case !credits.ProposesRole(c.Role):
 			return fmt.Errorf("artist %d on release %d has the role %q, which is never saved", c.ArtistID, c.ReleaseID, c.Role)
 		case seen[k]:

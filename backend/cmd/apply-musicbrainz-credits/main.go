@@ -23,8 +23,8 @@
 // sample is refused.
 //
 // The undo removes a credit only while it is as it was saved, with the same role
-// and place, and never the last one of an album. One that was removed and put back
-// by hand in the same place cannot be told apart.
+// and place, and the album still has every credit it had before the save. One that
+// was removed and put back by hand in the same place cannot be told apart.
 //
 // --confirm plans again with the artists, the albums and their credits closed to
 // other writers, and writes only when the digest equals --expect-plan, in one
@@ -47,7 +47,7 @@
 //     is about a credit. The record file is the history.
 //
 // What follows from a credit without another write: the album is on the artist's
-// page, in search by the artist's name, in the charts and in the graph. Then
+// page, in search by the artist's name, in the charts and in the graph of a collection that has both. Then
 //
 //   - people who follow the artist and use the private feed of followed artists see
 //     the album there if it was added to the site within the feed's window. The
@@ -55,12 +55,16 @@
 //   - the list of releases says "Various Artists" in place of the names on an album
 //     with more than three artists. The dry run lists the albums that get there;
 //   - a notification filter on a label matches later shows of the artist, once an
-//     album of that label credits them;
-//   - radio plays of the artist can be linked to the album, and a Bandcamp link
-//     added to the album later can become the artist's player. The undo leaves
-//     both. Its dry run lists the players.
+//     album of that label credits them. The dry run counts those filters;
+//   - radio plays of the artist can be linked to the album. A play whose artist we
+//     do not know by id is linked only to an album with one artist, so it gets no
+//     link to one that has two now, and backfill-radio-release-links takes away the
+//     link it has. The dry run counts those plays. The undo changes no link;
+//   - a Bandcamp link added to the album later can become the artist's player. The
+//     undo leaves it, and its dry run lists the artists.
 //
-// The sitemap's date of the pages does not move.
+// The sitemap's date of the pages does not move. With SITEMAP_OMIT_IDLE_ARTISTS=1
+// an artist without shows is in the sitemap from their first credit on.
 package main
 
 import (
@@ -73,7 +77,6 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -165,7 +168,7 @@ func listFiles(paths []string) string {
 	if len(paths) == 0 {
 		return "NO exclusion file"
 	}
-	return strings.Join(paths, ", ")
+	return fmt.Sprintf("%q", paths)
 }
 
 func openSaved(path, target string) (source, error) {

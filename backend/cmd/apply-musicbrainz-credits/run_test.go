@@ -217,7 +217,9 @@ func (s *ApplySuite) TestSavesAfterTheCreditsTheAlbumHas() {
 	var r mbtool.Record[change]
 	s.Require().NoError(json.Unmarshal([]byte(lines[0]), &r))
 	s.Equal(mbtool.Record[change]{Kind: mbtool.KindSave, Target: s.target, Plan: digest, Changes: []change{
-		{split, "Split", moon, "Moon", mainRole, 8}, {split, "Split", star, "Star", featured, 9}, {single, "Single", moon, "Moon", mainRole, 1}}}, r)
+		{split, "Split", moon, "Moon", mainRole, 8, []creditKey{{sun, mainRole}, {comet, "producer"}}},
+		{split, "Split", star, "Star", featured, 9, []creditKey{{sun, mainRole}, {comet, "producer"}}},
+		{single, "Single", moon, "Moon", mainRole, 1, []creditKey{{sun, mainRole}}}}}, r)
 
 	_, again := s.dryRun(options{creditsPath: opts.creditsPath})
 	s.True(strings.HasPrefix(again, "save0-skip3-"), again)
@@ -279,6 +281,15 @@ func (s *ApplySuite) TestSkipsWhatIsNotAsInTheReport() {
 			}
 		}
 	}
+	add("Credited Renamed", "the album's credits are not those of the report: ", func(album, _ uint) {
+		setCredited("Same")(album, 0)
+		s.exec("UPDATE artists SET name = 'Another', musicbrainz_artist_id = NULL WHERE name = 'Same'")
+		s.exec("UPDATE artists SET name = 'Newer' WHERE name = 'Credited Same'")
+	})
+	add("Old Id", "artist ", func(_, _ uint) {
+		current := s.artist("Has Current Id")
+		s.report.Proposed[len(s.report.Proposed)-1].MusicBrainz.ArtistID = artistMBID(current)
+	})
 	add("Credited Without Id", "the album's credits are not those of the report: ", setCredited(""))
 	add("Credited Shared Id", "artist ", setCredited("Double"))
 	add("Shared Id", "artist ", func(_, artist uint) {
@@ -291,6 +302,7 @@ func (s *ApplySuite) TestSkipsWhatIsNotAsInTheReport() {
 		s.Contains(out, want)
 	}
 	s.Contains(out, fmt.Sprintf(`artist %d, "Stranger", has the MusicBrainz id too`, stranger))
+	s.Regexp(`"Artist Old Id": artist \d+, "Has Current Id", has the MusicBrainz id too`, out)
 	s.Regexp(`artist \d+, "Double", has the MusicBrainz id of artist \d+, whom the album credits`, out)
 }
 
@@ -353,12 +365,13 @@ func (s *ApplySuite) TestUndoRemovesOnlyWhatIsAsItWasSaved() {
 	// A link added since the save gives the artist the album as a player.
 	_, err := catalog.NewReleaseService(s.db).AddExternalLink(albums["Kept"], "bandcamp", "https://sun.bandcamp.com/album/kept")
 	s.Require().NoError(err)
+	s.exec("UPDATE release_external_links SET url = url || ' '")
 	before := s.rest()
 
 	out, digest := s.dryRun(options{undoPath: record})
 	s.Contains(out, fmt.Sprintf("to be corrected by hand: 1\n  %d \"Moon Renamed\": release %d\n", moon, albums["Kept"]))
 	s.True(strings.HasPrefix(digest, "undo1-skip5-"), digest)
-	for _, want := range []string{"To remove: 1 credits", "the credit was moved since, to place 5", "the album does not have this credit now", "the album no longer exists", "it is the only credit the album has left"} {
+	for _, want := range []string{"To remove: 1 credits", "the credit was moved since, to place 5", "the album does not have this credit now", "the album no longer exists", "a credit that the album had before the save is gone"} {
 		s.Contains(out, want)
 	}
 	s.NotContains(out, "NOTE")
@@ -376,6 +389,57 @@ func (s *ApplySuite) TestUndoRemovesOnlyWhatIsAsItWasSaved() {
 
 	_, err = s.run(options{undoPath: opts.RecordPath})
 	s.ErrorContains(err, `it records "undo", not a save`)
+}
+
+// The saved credit of Sun is the only one left of an album's own artist.
+func (s *ApplySuite) TestUndoKeepsWhatStandsForAJoinedEntry() {
+	joint, sun, moon, star := s.artist("Sun & Moon"), s.artist("Sun"), s.artist("Moon"), s.artist("Star")
+	album := s.album("Split", by(joint, mainRole), by(star, mainRole))
+	s.propose(album, sun, mainRole, 0)
+	s.propose(album, moon, mainRole, 1)
+	record := s.save(s.saveOptions())
+	_, err := catalog.NewArtistService(s.db).MergeArtists(sun, joint)
+	s.Require().NoError(err)
+	s.Equal([]string{row(star, mainRole, 1), row(sun, mainRole, 2), row(moon, mainRole, 3)}, s.creditsOf(album))
+
+	out, digest := s.dryRun(options{undoPath: record})
+	s.True(strings.HasPrefix(digest, "undo0-skip2-"), out)
+	s.Contains(out, "a credit that the album had before the save is gone")
+}
+
+func (s *ApplySuite) TestCountsWhatFollowsLater() {
+	sun, moon := s.artist("Sun"), s.artist("Moon")
+	reader := authm.User{Email: testutil.Ptr("reader@example.com")}
+	s.Require().NoError(s.db.Create(&reader).Error)
+	labels := [2]uint{}
+	for i, name := range []string{"New To Moon", "Moon Has It"} {
+		label := catalogm.Label{Name: name, Slug: testutil.Ptr(name)}
+		s.Require().NoError(s.db.Create(&label).Error)
+		labels[i] = label.ID
+		s.exec("INSERT INTO notification_filters (user_id, name, label_ids) VALUES (?, ?, ARRAY[?]::bigint[])", reader.ID, name, label.ID)
+	}
+	s.exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", moon, labels[1])
+	album, two := s.album("One Artist", by(sun, mainRole)), s.album("Two Artists", by(sun, mainRole), by(s.artist("Star"), mainRole))
+	for _, id := range labels {
+		s.exec("INSERT INTO release_labels (release_id, label_id) VALUES (?, ?)", album, id)
+	}
+	s.exec(`
+INSERT INTO radio_stations (id, name, slug, broadcast_type) VALUES (9001, 'Station', 'station', 'internet');
+INSERT INTO radio_shows (id, station_id, name, slug) VALUES (9001, 9001, 'Show', 'show');
+INSERT INTO radio_episodes (id, show_id, air_date) VALUES (9001, 9001, '2026-01-01')`)
+	for i, play := range []struct {
+		release uint
+		artist  any
+		source  string
+	}{{album, nil, "matcher"}, {album, nil, "admin"}, {album, sun, "matcher"}, {two, nil, "matcher"}} {
+		s.exec("INSERT INTO radio_plays (episode_id, position, artist_name, artist_id, release_id, release_link_source) VALUES (9001, ?, 'Sun', ?, ?, ?)", i, play.artist, play.release, play.source)
+	}
+	s.propose(album, moon, mainRole, 1)
+	s.propose(two, moon, mainRole, 1)
+
+	out, _ := s.dryRun(s.saveOptions())
+	s.Contains(out, "match later shows of more artists: 1 (1 artists)\n")
+	s.Contains(out, "take off these albums: 1\n")
 }
 
 func (s *ApplySuite) TestConfirmRefusesAPlanThatChanged() {

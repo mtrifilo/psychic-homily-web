@@ -105,6 +105,13 @@ func TestDecide_ProposesWhoIsMissing(t *testing.T) {
 	assert.Equal(t, []int{4, 3, 3}, []int{r.Counts.Proposed.Credits, r.Counts.Proposed.Artists, r.Counts.Proposed.Albums})
 }
 
+func TestDecide_ABarJoinsEquals(t *testing.T) {
+	c := newCatalog()
+	c.artist(2, "Moon", "moon")
+	c.album(10, []*ourArtist{c.artist(1, "Sun", "sun")}, "Sun", " | ", "Moon")
+	assert.Equal(t, []string{"2 on 10: main"}, lines(c.decide().Proposed))
+}
+
 func TestDecide_FollowsMergedIDs(t *testing.T) {
 	c := newCatalog()
 	sun, _ := c.artist(1, "Sun", "sun"), c.artist(2, "Moon", "old-moon")

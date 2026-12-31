@@ -1,7 +1,7 @@
 // Command propose-musicbrainz-credits lists the artists of ours that an unpacked
 // MusicBrainz download credits on an album of ours that does not credit them. It
-// only reports: the database session is read-only, there is no step that saves,
-// and it never opens a connection to MusicBrainz.
+// only reports: the database session is read-only, and it never opens a connection
+// to MusicBrainz. apply-musicbrainz-credits saves what a reviewed report proposes.
 //
 // Usage:
 //

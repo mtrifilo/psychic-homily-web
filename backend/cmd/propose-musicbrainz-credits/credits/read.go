@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/mbdump"
@@ -51,6 +52,11 @@ func (r *Report) validate() error {
 			return fmt.Errorf("artist %d on release %d: %w", c.Artist.ArtistID, c.Album.ReleaseID, err)
 		}
 	}
+	for _, c := range r.Held {
+		if len(c.Reasons) == 0 {
+			return fmt.Errorf("artist %d on release %d is held back without a reason", c.Artist.ArtistID, c.Album.ReleaseID)
+		}
+	}
 	for _, s := range r.Sample.Credits {
 		if s.Verdict != "" {
 			return fmt.Errorf("its sample has a verdict for artist %d on release %d: %q. Verdicts cannot be weighed here; give the report as it was written, once every verdict is good",
@@ -83,6 +89,8 @@ func (c Credit) validate() error {
 		return fmt.Errorf("the role %q is never proposed", c.Role)
 	case c.HeldWord != "" || c.MusicBrainz.ByNameOnly:
 		return errors.New("such a credit is never proposed")
+	case c.Album.Type == string(catalogm.ReleaseTypeCompilation) || slices.Contains(c.MusicBrainz.SecondaryTypes, CompilationType):
+		return errors.New("a credit on a compilation is never proposed")
 	case len(c.CreditedNow) == 0:
 		return errors.New("the album has no artist")
 	}

@@ -31,10 +31,12 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 		return printPlayersLeft(out, tx, string(doc))
 	}
 	fmt.Fprintln(out, "Release alerts: none. No credit is added to a roundup of new releases.")
-	if err := printFeeds(out, tx, string(doc)); err != nil {
-		return err
+	for _, print := range []func(*bytes.Buffer, *gorm.DB, string) error{printFeeds, printFilters, printPlays, printUnnamed} {
+		if err := print(out, tx, string(doc)); err != nil {
+			return err
+		}
 	}
-	return printUnnamed(out, tx, string(doc))
+	return nil
 }
 
 // printFeeds counts the albums that the credits bring into the private feeds of
@@ -53,6 +55,41 @@ WHERE EXISTS (SELECT 1 FROM user_bookmarks b WHERE b.entity_id = v.artist_id AND
 	fmt.Fprintf(out, `Private feeds of followed artists that a reader opens: %d of these albums were added to the site within
 the feed's %d days and get a credit of an artist somebody follows (%d artists), so they can show there.
 `, n.Albums, int(engagement.FollowsActivityWindow.Hours()/24), n.Artists)
+	return nil
+}
+
+// printFilters counts the notification filters that name a label which an artist
+// gets only by the credits. A filter takes the labels of an artist's albums and
+// the labels the artist is signed to.
+func printFilters(out *bytes.Buffer, tx *gorm.DB, changes string) error {
+	var n struct{ Filters, Artists int }
+	if err := tx.Raw(`
+SELECT count(DISTINCT f.id) AS filters, count(DISTINCT v.artist_id) AS artists
+FROM `+rowsOfPlan+`
+JOIN release_labels rl ON rl.release_id = v.release_id
+JOIN notification_filters f ON f.is_active AND rl.label_id = ANY(f.label_ids)
+WHERE NOT EXISTS (SELECT 1 FROM artist_labels al WHERE al.artist_id = v.artist_id AND al.label_id = rl.label_id)
+  AND NOT EXISTS (SELECT 1 FROM artist_releases ar JOIN release_labels had ON had.release_id = ar.release_id
+      WHERE ar.artist_id = v.artist_id AND had.label_id = rl.label_id)`, changes).Scan(&n).Error; err != nil {
+		return fmt.Errorf("counting the notification filters: %w", err)
+	}
+	fmt.Fprintf(out, "Notification filters on a label that match later shows of more artists: %d (%d artists)\n", n.Filters, n.Artists)
+	return nil
+}
+
+// printPlays counts the radio plays that lose the ground for their link: see
+// pickReleaseLink in the catalog package.
+func printPlays(out *bytes.Buffer, tx *gorm.DB, changes string) error {
+	var plays int
+	if err := tx.Raw(`
+SELECT count(*) FROM radio_plays p
+WHERE p.artist_id IS NULL AND p.release_link_source IS DISTINCT FROM ?
+  AND p.release_id IN (SELECT v.release_id FROM `+rowsOfPlan+`)
+  AND (SELECT count(DISTINCT ar.artist_id) FROM artist_releases ar WHERE ar.release_id = p.release_id) = 1`,
+		catalogm.RadioPlayReleaseLinkSourceAdmin, changes).Scan(&plays).Error; err != nil {
+		return fmt.Errorf("counting the radio plays: %w", err)
+	}
+	fmt.Fprintf(out, "Radio plays without an artist of ours that a backfill of the links would take off these albums: %d\n", plays)
 	return nil
 }
 
@@ -91,7 +128,7 @@ func printPlayersLeft(out *bytes.Buffer, tx *gorm.DB, changes string) error {
 SELECT DISTINCT a.id, a.name, v.release_id
 FROM `+rowsOfPlan+`
 JOIN artists a ON a.id = v.artist_id AND a.bandcamp_embed_source = ?
-JOIN release_external_links l ON l.release_id = v.release_id AND l.url = a.bandcamp_embed_url
+JOIN release_external_links l ON l.release_id = v.release_id AND btrim(l.url, E' \t\r\n') = a.bandcamp_embed_url
 ORDER BY a.id, v.release_id`, changes, catalogm.BandcampEmbedSourceReleaseDerived).Scan(&artists).Error; err != nil {
 		return fmt.Errorf("looking for players: %w", err)
 	}

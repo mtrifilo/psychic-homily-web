@@ -150,6 +150,14 @@ func TestDecide_ProposesWhatWeLack(t *testing.T) {
 	assert.Equal(t, map[string]int{"full": 1, "month": 1}, fresh2.AnnounceableBy)
 }
 
+func TestDecide_ABarJoinsEquals(t *testing.T) {
+	c := newCatalog()
+	c.artist(1, "Sun", "sun")
+	c.artist(2, "Moon", "moon")
+	c.album("Gnosis", official("2026"), "Sun", " | ", "Moon")
+	assert.Equal(t, []string{"Gnosis: 1 main, 2 main"}, lines(c.decide(t).Proposed))
+}
+
 func TestDecide_LeavesOut(t *testing.T) {
 	c := newCatalog()
 	c.artist(1, "Sun", "sun")
