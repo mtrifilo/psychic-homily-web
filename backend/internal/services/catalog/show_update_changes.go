@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // changedShowColumns returns the entries of updates that would change the
@@ -67,6 +68,12 @@ func showColumnHolds(show *catalogm.Show, column string, value interface{}) bool
 	case "image_url":
 		v, ok := value.(*string)
 		return ok && strPtrEq(v, show.ImageURL)
+	case "night_kind":
+		v, ok := value.(*string)
+		return ok && strPtrEq(v, show.NightKind)
+	case "is_party_night":
+		v, ok := value.(bool)
+		return ok && v == show.IsPartyNight
 	}
 	return false
 }
@@ -102,12 +109,19 @@ func stringHolds(value interface{}, stored *string) bool {
 }
 
 // showRelations is the part of a show's bill and venue rows its page renders:
-// which artists play, in what order, in what role, and at which venues. A side
-// the caller did not ask to read stays nil on both snapshots and so compares
-// equal.
+// which artists play, in what order, in what role, which text-only names are
+// beside them, and at which venues. A side the caller did not ask to read stays
+// nil on both snapshots and so compares equal.
 type showRelations struct {
 	bill     []showBillRow
+	textActs []showTextActRow
 	venueIDs []uint
+}
+
+type showTextActRow struct {
+	ActName  string
+	ActKind  string
+	Position int
 }
 
 type showBillRow struct {
@@ -118,7 +132,7 @@ type showBillRow struct {
 
 // loadShowRelations reads the bill and/or venue rows of a show in a canonical
 // order, so two reads of the same rows compare equal.
-func loadShowRelations(tx *gorm.DB, showID uint, readVenues, readBill bool) (showRelations, error) {
+func loadShowRelations(tx *gorm.DB, showID uint, readVenues, readBill, readTextActs bool) (showRelations, error) {
 	var rel showRelations
 	if readBill {
 		rel.bill = []showBillRow{}
@@ -128,6 +142,22 @@ func loadShowRelations(tx *gorm.DB, showID uint, readVenues, readBill bool) (sho
 			Order("position, artist_id").
 			Scan(&rel.bill).Error; err != nil {
 			return rel, fmt.Errorf("failed to read show bill: %w", err)
+		}
+	}
+	if readTextActs {
+		var artistCount int64
+		if err := tx.Model(&catalogm.ShowArtist{}).Where("show_id = ?", showID).Count(&artistCount).Error; err != nil {
+			return rel, fmt.Errorf("failed to count show artists: %w", err)
+		}
+		byShow, err := shared.BatchLoadShowTextActs(tx, []uint{showID})
+		if err != nil {
+			return rel, err
+		}
+		// The places a reader sees: a stored one can differ and mean the same.
+		for _, act := range shared.PlaceShowTextActs(byShow[showID], int(artistCount)) {
+			rel.textActs = append(rel.textActs, showTextActRow{
+				ActName: act.ActName, ActKind: shared.DerefOrEmpty(act.ActKind), Position: act.Position,
+			})
 		}
 	}
 	if readVenues {
@@ -143,7 +173,9 @@ func loadShowRelations(tx *gorm.DB, showID uint, readVenues, readBill bool) (sho
 }
 
 func (r showRelations) equal(other showRelations) bool {
-	return slices.Equal(r.bill, other.bill) && slices.Equal(r.venueIDs, other.venueIDs)
+	return slices.Equal(r.bill, other.bill) &&
+		slices.Equal(r.textActs, other.textActs) &&
+		slices.Equal(r.venueIDs, other.venueIDs)
 }
 
 // stampShowUpdatedAt moves the show's updated_at to now. Bill and venue rows

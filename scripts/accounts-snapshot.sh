@@ -873,7 +873,7 @@ ORDER BY grouping(r.client), 1
 SQL
       ;;
     # The three types here write one row per channel, and their email row is not
-    # in the bell. Every other type's row is in the bell whatever its channel.
+    # in the bell. An email_only row is never in the bell. Every other row is.
     # The list must match emailLaneAlertTypes in
     # backend/internal/services/notification; the self-test compares them.
     notifications)
@@ -888,6 +888,7 @@ JOIN users u ON u.id = n.user_id
 WHERE NOT u.is_admin
   AND NOT (n.channel = 'email'
            AND n.entity_type IN ('artist_show_alert', 'venue_show_alert', 'artist_release_digest'))
+  AND n.channel <> 'email_only'
   AND n.sent_at >= :'read_date'::date - (:window_days - 1) AND n.sent_at < :'read_date'::date + 1
 GROUP BY GROUPING SETS ((n.entity_type), ())
 ORDER BY grouping(n.entity_type), 1

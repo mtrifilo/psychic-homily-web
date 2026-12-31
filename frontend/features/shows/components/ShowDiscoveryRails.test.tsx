@@ -209,6 +209,7 @@ describe('ShowDiscoveryRails', () => {
         timeFilter: 'upcoming',
         limit: VENUE_RAIL_FETCH_LIMIT,
         enabled: true,
+        excludePartyNights: true,
       })
     )
   })

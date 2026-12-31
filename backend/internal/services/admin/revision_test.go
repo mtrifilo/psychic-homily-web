@@ -539,6 +539,124 @@ func (s *RevisionServiceIntegrationTestSuite) TestRollback_NullableTimestampBack
 	s.Equal("Rollback Times", restored.Title, "the bundled field must roll back too")
 }
 
+// A kind of night that was never set goes back to NULL, since its column refuses
+// "", and the title in the same revision goes back with it.
+func (s *RevisionServiceIntegrationTestSuite) TestRollback_NightKindBackToNull() {
+	user := s.createTestUser()
+	kind := "dance party"
+	show := &catalogm.Show{Title: "Emo Night Two", NightKind: &kind, EventDate: time.Now().UTC().AddDate(0, 0, 14), Status: catalogm.ShowStatusApproved}
+	s.Require().NoError(s.db.Create(show).Error)
+	changes := revisiondiff.Compare(
+		&contracts.ShowResponse{Title: "Emo Night"},
+		&contracts.ShowResponse{Title: show.Title, NightKind: &kind},
+		revisiondiff.ShowFields,
+	)
+	s.Require().Len(changes, 2)
+	s.Require().NoError(s.svc.RecordRevision("show", show.ID, user.ID, changes, ""))
+	var revision adminm.Revision
+	s.Require().NoError(s.db.Where("entity_type = ? AND entity_id = ?", "show", show.ID).First(&revision).Error)
+
+	s.Require().NoError(s.rollbackErr(revision.ID, user.ID))
+	var restored catalogm.Show
+	s.Require().NoError(s.db.First(&restored, show.ID).Error)
+	s.Nil(restored.NightKind)
+	s.Equal("Emo Night", restored.Title)
+}
+
+// A title goes back to blank only while an artist still names the show.
+func (s *RevisionServiceIntegrationTestSuite) TestRollback_KeepsTheTitleOfAShowWithNoArtist() {
+	user := s.createTestUser()
+	for _, billed := range []bool{false, true} {
+		description := "after"
+		show := &catalogm.Show{Title: "Emo Night", Description: &description, EventDate: time.Now().UTC().AddDate(0, 0, 14), Status: catalogm.ShowStatusApproved}
+		s.Require().NoError(s.db.Create(show).Error)
+		if billed {
+			artist := catalogm.Artist{Name: "Rollback Band"}
+			s.Require().NoError(s.db.Create(&artist).Error)
+			s.Require().NoError(s.db.Create(&catalogm.ShowArtist{ShowID: show.ID, ArtistID: artist.ID}).Error)
+		}
+		s.Require().NoError(s.svc.RecordRevision("show", show.ID, user.ID, []adminm.FieldChange{
+			{Field: "title", OldValue: "", NewValue: "Emo Night"},
+			{Field: "description", OldValue: "before", NewValue: "after"},
+		}, ""))
+		var revision adminm.Revision
+		s.Require().NoError(s.db.Where("entity_type = ? AND entity_id = ?", "show", show.ID).First(&revision).Error)
+
+		s.Require().NoError(s.rollbackErr(revision.ID, user.ID))
+		var restored catalogm.Show
+		s.Require().NoError(s.db.First(&restored, show.ID).Error)
+		s.Equal("before", *restored.Description)
+		if billed {
+			s.Empty(restored.Title)
+		} else {
+			s.Equal("Emo Night", restored.Title)
+		}
+	}
+}
+
+// A show with no artist does not go back to a title listed again since.
+func (s *RevisionServiceIntegrationTestSuite) TestRollback_DoesNotListANightTwice() {
+	user := s.createTestUser()
+	zone := "America/Phoenix"
+	venue := catalogm.Venue{Name: "Rollback Room", City: "Phoenix", State: "AZ", Timezone: &zone}
+	s.Require().NoError(s.db.Create(&venue).Error)
+	at := time.Now().UTC().AddDate(0, 0, 14).Truncate(time.Second)
+	night := func(title string, when time.Time) *catalogm.Show {
+		show := &catalogm.Show{Title: title, EventDate: when, Status: catalogm.ShowStatusApproved}
+		s.Require().NoError(s.db.Create(show).Error)
+		s.Require().NoError(s.db.Exec("INSERT INTO show_venues (show_id, venue_id) VALUES (?, ?)", show.ID, venue.ID).Error)
+		return show
+	}
+	night("Emo Night", at)
+	for name, tc := range map[string]struct {
+		show   *catalogm.Show
+		change adminm.FieldChange
+	}{
+		"title": {night("Goth Night", at), adminm.FieldChange{Field: "title", OldValue: "Emo Night", NewValue: "Goth Night"}},
+		"date": {night("Emo Night", at.AddDate(0, 0, 7)), adminm.FieldChange{Field: "event_date",
+			OldValue: at.Format(time.RFC3339), NewValue: at.AddDate(0, 0, 7).Format(time.RFC3339)}},
+	} {
+		s.Require().NoError(s.db.Exec("UPDATE shows SET description = 'after' WHERE id = ?", tc.show.ID).Error)
+		s.Require().NoError(s.svc.RecordRevision("show", tc.show.ID, user.ID, []adminm.FieldChange{
+			tc.change, {Field: "description", OldValue: "before", NewValue: "after"},
+		}, ""))
+		var revision adminm.Revision
+		s.Require().NoError(s.db.Where("entity_type = ? AND entity_id = ?", "show", tc.show.ID).First(&revision).Error)
+		s.Require().NoError(s.rollbackErr(revision.ID, user.ID), name)
+		var restored catalogm.Show
+		s.Require().NoError(s.db.First(&restored, tc.show.ID).Error)
+		s.Equal("before", *restored.Description, name)
+		s.Equal(tc.show.Title, restored.Title, name)
+		s.True(tc.show.EventDate.Equal(restored.EventDate), name)
+	}
+}
+
+// The submitter's own private copy of the night lists nothing, so it does not hold
+// up the admin who rolls the public show back.
+func (s *RevisionServiceIntegrationTestSuite) TestRollback_APrivateCopyDoesNotCount() {
+	user := s.createTestUser()
+	venue := catalogm.Venue{Name: "Private Copy Room", City: "Phoenix", State: "AZ"}
+	s.Require().NoError(s.db.Create(&venue).Error)
+	night := func(title string, status catalogm.ShowStatus) uint {
+		show := &catalogm.Show{Title: title, EventDate: time.Now().UTC().AddDate(0, 0, 14), Status: status, SubmittedBy: &user.ID}
+		s.Require().NoError(s.db.Create(show).Error)
+		s.Require().NoError(s.db.Exec("INSERT INTO show_venues (show_id, venue_id) VALUES (?, ?)", show.ID, venue.ID).Error)
+		return show.ID
+	}
+	night("Emo Night", catalogm.ShowStatusPrivate)
+	renamed := night("Goth Night", catalogm.ShowStatusApproved)
+	s.Require().NoError(s.svc.RecordRevision("show", renamed, user.ID, []adminm.FieldChange{
+		{Field: "title", OldValue: "Emo Night", NewValue: "Goth Night"},
+	}, ""))
+	var revision adminm.Revision
+	s.Require().NoError(s.db.Where("entity_type = ? AND entity_id = ?", "show", renamed).First(&revision).Error)
+
+	s.Require().NoError(s.rollbackErr(revision.ID, user.ID))
+	var restored catalogm.Show
+	s.Require().NoError(s.db.First(&restored, renamed).Error)
+	s.Equal("Emo Night", restored.Title)
+}
+
 // TestRollback_NullablePriceBackToNull is the timestamp test's twin for a
 // nullable NUMBER, and the difference between them is the whole point (PSY-1960).
 //

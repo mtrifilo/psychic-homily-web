@@ -125,6 +125,16 @@ describe('SingleSelectPicker popover', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
+  it.each(["'", '’'])('keeps the highlight on the current choice for %s alone', async mark => {
+    const onChange = vi.fn()
+    const { user } = await open({ initial: 'kiwi', onChange })
+
+    await user.keyboard(mark)
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Kiwi')
+    await user.keyboard('{Enter}')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('finds accented names from unaccented text', async () => {
     const { user } = await open()
     await user.keyboard('acai')

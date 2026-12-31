@@ -12,7 +12,8 @@ export interface FilterCity {
  * NotificationLogEntry mirrors backend contracts/notification_filter.go
  * `NotificationLogEntry`. Two row shapes share this contract:
  *
- *  - Show-filter rows: entity_type="show", channel="email", filter_name set.
+ *  - Show-filter rows: entity_type="show", filter_name set. channel is "email"
+ *    when an email went with the row, "in_app" otherwise.
  *  - Comment-driven rows (PSY-595): entity_type="comment_reply" |
  *    "comment_mention", channel="in_app". The backend enriches each
  *    comment-driven row with commenter_*, comment_excerpt, comment_url, and

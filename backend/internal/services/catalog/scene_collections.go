@@ -129,6 +129,8 @@ func (s *SceneService) GetSceneCollections(city, state string, limit int) ([]con
 	//     public shows, and totals carries the item rule the collection page
 	//     follows. A hidden show therefore neither helps nor hurts a
 	//     collection's place on the rail.
+	//   - a party night is visible but on no scene page, so it is never
+	//     scene-local and still counts toward item_count, as a release does.
 	//   - the listing rule (shared.PublicListedCollectionSQL: public, with a
 	//     live creator whose profile is public) is asserted in exactly ONE
 	//     place: the outer SELECT, the only clause that emits a row. The CTEs
@@ -166,6 +168,7 @@ func (s *SceneService) GetSceneCollections(city, state string, limit int) ([]con
 			JOIN shows s ON s.id = sv.show_id
 			WHERE sv.venue_id IN (SELECT id FROM scene_venues)
 			  AND ` + showVisible + `
+			  AND ` + shared.NotPartyNightSQL("s") + `
 		),
 		local_counts AS (
 			SELECT ci.collection_id, COUNT(*) AS scene_local_item_count

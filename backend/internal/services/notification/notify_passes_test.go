@@ -507,11 +507,19 @@ func (s *NotificationFilterSuite) TestMatchAndNotify_FilterLogInsertFailureIsRet
 	s.Require().Error(err)
 	s.Contains(err.Error(), notifyPassFilter+" pass: log insert for user")
 	s.Equal(int64(0), s.filterLogRows(userID, showID))
+	matchCount := func() (n int) {
+		s.Require().NoError(s.db.Table("notification_filters").
+			Where("user_id = ?", userID).Pluck("match_count", &n).Error)
+		return n
+	}
+	s.Equal(0, matchCount(), "nothing was delivered")
 
 	drop()
 	s.Require().NoError(s.svc.MatchAndNotify(s.loadShow(showID)))
 	s.Equal(int64(1), s.filterLogRows(userID, showID))
+	s.Equal(1, matchCount())
 
 	s.Require().NoError(s.svc.MatchAndNotify(s.loadShow(showID)))
 	s.Equal(int64(1), s.filterLogRows(userID, showID))
+	s.Equal(1, matchCount(), "a run that delivers nothing counts no match")
 }

@@ -939,6 +939,25 @@ func TestGetUpcomingShowsHandler_Success(t *testing.T) {
 	}
 }
 
+func TestGetUpcomingShowsHandler_ThreadsExcludePartyNights(t *testing.T) {
+	var got *contracts.UpcomingShowsFilter
+	mock := &testhelpers.MockShowService{
+		GetUpcomingShowsFn: func(_, _ string, _ int, _ bool, filters *contracts.UpcomingShowsFilter) ([]*contracts.ShowResponse, *string, int64, error) {
+			got = filters
+			return nil, nil, 0, nil
+		},
+	}
+	h := NewShowHandler(mock, nil, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible(), nil)
+
+	_, err := h.GetUpcomingShowsHandler(context.Background(), &GetUpcomingShowsRequest{Limit: 50, ExcludePartyNights: true})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got == nil || !got.ExcludePartyNights {
+		t.Errorf("exclude_party_nights did not reach the service: %+v", got)
+	}
+}
+
 func TestGetUpcomingShowsHandler_ServiceError(t *testing.T) {
 	mock := &testhelpers.MockShowService{
 		GetUpcomingShowsFn: func(_, _ string, _ int, _ bool, _ *contracts.UpcomingShowsFilter) ([]*contracts.ShowResponse, *string, int64, error) {

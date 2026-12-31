@@ -46,6 +46,16 @@ export function stackedTableLayout(stackedColumns?: string): StackedTableLayout 
       cell: {},
     }
   }
+  return stackedLayout(
+    `max-sm:grid ${stackedColumns} max-sm:items-baseline max-sm:gap-x-2 max-sm:gap-y-1 max-sm:px-2`
+  )
+}
+
+/**
+ * What every stacked table has, for one whose rows are not the grid of
+ * `stackedTableLayout`. `rowClassName` has to set the row's display below `sm`.
+ */
+export function stackedLayout(rowClassName: string): StackedTableLayout {
   return {
     table: { role: 'table', className: 'max-sm:block' },
     head: { role: 'rowgroup', className: 'max-sm:sr-only' },
@@ -53,7 +63,7 @@ export function stackedTableLayout(stackedColumns?: string): StackedTableLayout 
     body: { role: 'rowgroup', className: 'max-sm:block' },
     row: {
       role: 'row',
-      className: `max-sm:grid ${stackedColumns} max-sm:items-baseline max-sm:gap-x-2 max-sm:gap-y-1 max-sm:px-2 max-sm:py-2 max-sm:[&>td]:p-0`,
+      className: `max-sm:py-2 max-sm:[&>td]:p-0 ${rowClassName}`,
     },
     columnHeader: { role: 'columnheader' },
     cell: { role: 'cell' },

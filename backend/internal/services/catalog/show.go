@@ -114,6 +114,18 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 		return nil, err
 	}
 
+	if err := requireArtistOrTitle(len(req.Artists), req.Title); err != nil {
+		return nil, err
+	}
+	textActs, err := NormalizeShowTextActs(req.TextActs)
+	if err != nil {
+		return nil, err
+	}
+	nightKind, err := NormalizeShowNightKind(req.NightKind)
+	if err != nil {
+		return nil, err
+	}
+
 	if err := CheckShowEventDateBound(req.EventDate, time.Now(), req.AllowFarFutureDate && req.SubmitterIsAdmin); err != nil {
 		return nil, err
 	}
@@ -130,7 +142,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 	// Use transaction for data consistency
 	var response *contracts.ShowResponse
 	var resolvedVenueIDs []uint
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		// Check for duplicate headliner-venue-date conflicts
 		if err := s.checkDuplicateHeadlinerConflicts(tx, req); err != nil {
 			return err
@@ -152,6 +164,8 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 			AgeRequirement: &req.AgeRequirement,
 			Description:    &req.Description,
 			ImageURL:       req.ImageURL,
+			NightKind:      nightKind,
+			IsPartyNight:   req.IsPartyNight,
 			Status:         status,
 			SubmittedBy:    req.SubmittedByUserID,
 		}
@@ -173,9 +187,24 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 		}
 
 		// Associate artists
-		artists, err := s.associateArtists(tx, show.ID, req.Artists)
+		bill, err := billUnderTextActs(tx, req.Artists, openingTextActs(textActs))
+		if err != nil {
+			return err
+		}
+		artists, err := s.associateArtists(tx, show.ID, bill)
 		if err != nil {
 			return fmt.Errorf("failed to associate artists: %w", err)
+		}
+		// Every duplicate rule above names an artist, so a show with none needs
+		// its own.
+		if len(artists) == 0 {
+			if err := CheckDuplicateTitleAtVenues(tx, show); err != nil {
+				return err
+			}
+		}
+		textActRows, err := insertShowTextActs(tx, show.ID, textActs)
+		if err != nil {
+			return err
 		}
 
 		// Stamp the denormalized (event_date, venue_id) columns on the
@@ -187,11 +216,8 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 
 		// Generate slug after artists and venues are associated. Ranked by the
 		// same rule the other slug writers use, off the rows just written.
-		headlinerName := "unknown"
+		slugName := ShowSlugName(ResolveHeadlinerName(storedBillCandidates(artists)), show.Title)
 		venueName := "unknown"
-		if name := ResolveHeadlinerName(storedBillCandidates(artists)); name != "" {
-			headlinerName = name
-		}
 		// The venue's own IANA zone is what the slug date is read in; the show's
 		// denormalized state is only the fallback for a venue that has none.
 		// Both come from the just-associated venue row (PSY-1873).
@@ -205,7 +231,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 		if show.State != nil {
 			showState = *show.State
 		}
-		baseSlug := utils.GenerateShowSlug(show.EventDate, headlinerName, venueName, venueTimezone, showState)
+		baseSlug := utils.GenerateShowSlug(show.EventDate, slugName, venueName, venueTimezone, showState)
 		slug := utils.GenerateUniqueSlug(baseSlug, func(candidate string) bool {
 			var count int64
 			tx.Model(&catalogm.Show{}).Where("slug = ?", candidate).Count(&count)
@@ -266,6 +292,9 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 			RejectionReason: show.RejectionReason,
 			Venues:          venues,
 			Artists:         artists,
+			TextActs:        shared.ShowTextActResponses(textActRows, len(artists)),
+			NightKind:       show.NightKind,
+			IsPartyNight:    show.IsPartyNight,
 			CreatedAt:       show.CreatedAt,
 			UpdatedAt:       show.UpdatedAt,
 		}
@@ -437,10 +466,8 @@ func (s *ShowService) checkDuplicateHeadlinerConflicts(tx *gorm.DB, req *contrac
 	// artist half has no such split: the probe resolves an id to the name that id
 	// stores, so a bill sent by id and the same bill sent by name take the same
 	// key.
-	for _, lockKey := range probe.lockKeys() {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", lockKey).Error; err != nil {
-			return fmt.Errorf("failed to acquire advisory lock: %w", err)
-		}
+	if err := takeAdvisoryLocks(tx, probe.lockKeys()); err != nil {
+		return err
 	}
 
 	message, existingShowID, err := probe.findDuplicate(tx)
@@ -449,6 +476,19 @@ func (s *ShowService) checkDuplicateHeadlinerConflicts(tx *gorm.DB, req *contrac
 	}
 	if message != "" {
 		return apperrors.ErrShowDuplicate(existingShowID, errors.New(message))
+	}
+	return nil
+}
+
+// takeAdvisoryLocks takes every key and holds it to the end of the transaction.
+// Two saves that need the same keys must pass them in the same order, or they can
+// deadlock, so it sorts them itself.
+func takeAdvisoryLocks(tx *gorm.DB, keys []int64) error {
+	slices.Sort(keys)
+	for _, key := range slices.Compact(keys) {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", key).Error; err != nil {
+			return fmt.Errorf("failed to acquire advisory lock: %w", err)
+		}
 	}
 	return nil
 }
@@ -973,6 +1013,12 @@ func showUpdatesToMap(req *contracts.UpdateShowRequest) map[string]interface{} {
 	if req.ImageURL != nil {
 		updates["image_url"] = utils.NilIfEmpty(*req.ImageURL)
 	}
+	if req.NightKind != nil {
+		updates["night_kind"] = utils.NilIfBlank(*req.NightKind)
+	}
+	if req.IsPartyNight != nil {
+		updates["is_party_night"] = *req.IsPartyNight
+	}
 	return updates
 }
 
@@ -1014,29 +1060,14 @@ func putNullableFloat(updates map[string]interface{}, column string, field contr
 	}
 }
 
+// UpdateShow is UpdateShowWithRelations for a caller that replaces no venue and
+// no artist.
 func (s *ShowService) UpdateShow(showID uint, req *contracts.UpdateShowRequest) (*contracts.ShowResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	updates := showUpdatesToMap(req)
-
-	_, eventDateSent := updates["event_date"]
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if _, err := s.updateShowFields(tx, showID, updates); err != nil {
-			return err
-		}
-		// If the event_date moved, cascade onto the denormalized
-		// show_artists.event_date so the partial unique index stays in
-		// sync (PSY-576).
-		if eventDateSent {
-			if err := syncShowArtistDedupColumns(tx, showID); err != nil {
-				return fmt.Errorf("failed to sync show_artists dedup columns: %w", err)
-			}
-		}
-		return nil
-	})
-	if err != nil {
+	if _, _, err := s.UpdateShowWithRelations(showID, req, nil, nil, false); err != nil {
 		return nil, err
 	}
 
@@ -1048,7 +1079,11 @@ func (s *ShowService) UpdateShow(showID uint, req *contracts.UpdateShowRequest) 
 
 // UpdateShowWithRelations updates a show including its artist and venue associations.
 // If venues or artists slices are provided (non-nil), they replace the existing associations.
-// If nil, the existing associations are preserved.
+// If nil, the existing associations are preserved. req.TextActs works the same way
+// for the text-only names on the bill, so replacing the artists alone leaves them,
+// except a name that is now one of the artists (dropTextActsBilledAsArtists).
+// A request that changes the title or the artists must leave the show with one or
+// the other (checkShowIdentity).
 // If isAdmin is true, new venues created during update are automatically verified.
 // Returns the updated show response and any artists that became orphaned (0 shows).
 func (s *ShowService) UpdateShowWithRelations(
@@ -1075,18 +1110,36 @@ func (s *ShowService) UpdateShowWithRelations(
 	// transaction, because replaceShowArtists tears the old bill down first.
 	artists = suppressPositionInferenceWhenHeadlinerNamed(artists)
 
+	var textActs []contracts.CreateShowTextAct
+	replaceTextActs := req != nil && req.TextActs != nil
+	if replaceTextActs {
+		normalized, err := NormalizeShowTextActs(*req.TextActs)
+		if err != nil {
+			return nil, nil, err
+		}
+		textActs = normalized
+	}
+	if req != nil && req.NightKind != nil {
+		if _, err := NormalizeShowNightKind(*req.NightKind); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	// A new artist can take a text-only name off the bill.
+	touchesTextActs := replaceTextActs || artists != nil
+
 	updates := showUpdatesToMap(req)
 	_, eventDateSent := updates["event_date"]
 
 	var response *contracts.ShowResponse
 	var orphanedArtists []contracts.OrphanedArtist
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		show, err := s.updateShowFields(tx, showID, updates)
+		show, changed, err := s.updateShowFields(tx, showID, updates)
 		if err != nil {
 			return err
 		}
 
-		before, err := loadShowRelations(tx, showID, venues != nil, artists != nil)
+		before, err := loadShowRelations(tx, showID, venues != nil, artists != nil, touchesTextActs)
 		if err != nil {
 			return err
 		}
@@ -1096,14 +1149,44 @@ func (s *ShowService) UpdateShowWithRelations(
 			return err
 		}
 
+		if artists != nil {
+			openers := openingTextActs(textActs)
+			if !replaceTextActs {
+				if openers, err = storedOpeningTextActs(tx, showID); err != nil {
+					return err
+				}
+			}
+			if artists, err = billUnderTextActs(tx, artists, openers); err != nil {
+				return err
+			}
+		}
 		artistResponses, orphaned, err := s.replaceShowArtists(tx, showID, artists)
 		if err != nil {
 			return err
 		}
 		orphanedArtists = orphaned
 
-		after, err := loadShowRelations(tx, showID, venues != nil, artists != nil)
+		if replaceTextActs {
+			if err := replaceShowTextActs(tx, showID, textActs); err != nil {
+				return err
+			}
+		} else if artists != nil {
+			if _, err := dropTextActsBilledAsArtists(tx, showID); err != nil {
+				return err
+			}
+		}
+
+		after, err := loadShowRelations(tx, showID, venues != nil, artists != nil, touchesTextActs)
 		if err != nil {
+			return err
+		}
+		nameChanged := changed["title"] != nil || !slices.Equal(before.bill, after.bill)
+		nightChanged := changed["event_date"] != nil || !slices.Equal(before.venueIDs, after.venueIDs)
+		edited := *show
+		if isAdmin {
+			edited.SubmittedBy = nil
+		}
+		if err := checkShowIdentity(tx, &edited, nameChanged, nightChanged); err != nil {
 			return err
 		}
 		if !before.equal(after) {
@@ -1136,8 +1219,8 @@ func (s *ShowService) UpdateShowWithRelations(
 
 // updateShowFields verifies the show exists, applies the scalar-field updates
 // that change the row (changedShowColumns), and returns the (reloaded) show
-// row. An associations-only edit reaches it with an empty map;
-// UpdateShowWithRelations stamps updated_at itself when the bill or venue rows
+// row with the updates it applied. An associations-only edit reaches it with an
+// empty map; UpdateShowWithRelations stamps updated_at itself when the bill or venue rows
 // change. The show is always loaded so the caller can build the response.
 // Returns ErrShowNotFound when the row is missing so callers map it to a
 // 404/422.
@@ -1148,27 +1231,27 @@ func (s *ShowService) UpdateShowWithRelations(
 // second save on the same show wait and then compare against the committed
 // row. It also serializes the bill and venue snapshots UpdateShowWithRelations
 // takes after calling this.
-func (s *ShowService) updateShowFields(tx *gorm.DB, showID uint, updates map[string]interface{}) (*catalogm.Show, error) {
+func (s *ShowService) updateShowFields(tx *gorm.DB, showID uint, updates map[string]interface{}) (*catalogm.Show, map[string]interface{}, error) {
 	var show catalogm.Show
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&show, showID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, apperrors.ErrShowNotFound(showID)
+			return nil, nil, apperrors.ErrShowNotFound(showID)
 		}
-		return nil, fmt.Errorf("failed to find show: %w", err)
+		return nil, nil, fmt.Errorf("failed to find show: %w", err)
 	}
 
 	updates = changedShowColumns(&show, updates)
 	if len(updates) > 0 {
 		if err := tx.Model(&show).Updates(updates).Error; err != nil {
-			return nil, fmt.Errorf("failed to update show: %w", err)
+			return nil, nil, fmt.Errorf("failed to update show: %w", err)
 		}
 		// Reload show to get updated values
 		if err := tx.First(&show, showID).Error; err != nil {
-			return nil, fmt.Errorf("failed to reload show: %w", err)
+			return nil, nil, fmt.Errorf("failed to reload show: %w", err)
 		}
 	}
 
-	return &show, nil
+	return &show, updates, nil
 }
 
 // replaceShowVenues teardown-and-rebuilds the show's venue associations when
@@ -1287,6 +1370,10 @@ func (s *ShowService) buildUpdatedShowResponse(
 		}
 		artistResponses = loaded
 	}
+	textActResponses, err := loadShowTextActResponses(tx, show.ID, len(artistResponses))
+	if err != nil {
+		return nil, err
+	}
 
 	publicIDs := shared.BatchPublicUserIDs(tx, []uint{shared.UserIDOrZero(show.SubmittedBy)})
 
@@ -1316,6 +1403,9 @@ func (s *ShowService) buildUpdatedShowResponse(
 		RejectionReason: show.RejectionReason,
 		Venues:          venueResponses,
 		Artists:         artistResponses,
+		TextActs:        textActResponses,
+		NightKind:       show.NightKind,
+		IsPartyNight:    show.IsPartyNight,
 		CreatedAt:       show.CreatedAt,
 		UpdatedAt:       show.UpdatedAt,
 		IsSoldOut:       show.IsSoldOut,
@@ -1376,14 +1466,15 @@ func (s *ShowService) loadShowVenueResponses(tx *gorm.DB, showID uint) ([]contra
 }
 
 // loadShowArtistResponses batch-loads the existing artist associations for a
-// show in position order and maps them to ArtistResponse.
+// show in position order and maps them to ArtistResponse. Never nil, so an empty
+// bill serializes as [].
 func (s *ShowService) loadShowArtistResponses(tx *gorm.DB, showID uint) ([]contracts.ArtistResponse, error) {
 	var showArtists []catalogm.ShowArtist
 	if err := tx.Where("show_id = ?", showID).Order("position ASC").Find(&showArtists).Error; err != nil {
 		return nil, fmt.Errorf("failed to fetch show artists: %w", err)
 	}
 	if len(showArtists) == 0 {
-		return nil, nil
+		return []contracts.ArtistResponse{}, nil
 	}
 
 	artistIDs := make([]uint, len(showArtists))
@@ -1639,12 +1730,13 @@ func (s *ShowService) GetUpcomingShows(timezone string, cursor string, limit int
 // nil in, nil out, so an unfiltered call reaches the applier as an unfiltered
 // read rather than as an empty filter set.
 func showCitiesScope(filters *contracts.UpcomingShowsFilter) *contracts.UpcomingShowsFilter {
-	if filters == nil || len(filters.TagSlugs) == 0 {
+	if filters == nil || len(filters.TagSlugs) == 0 && !filters.ExcludePartyNights {
 		return nil
 	}
 	return &contracts.UpcomingShowsFilter{
-		TagSlugs:    filters.TagSlugs,
-		TagMatchAny: filters.TagMatchAny,
+		ExcludePartyNights: filters.ExcludePartyNights,
+		TagSlugs:           filters.TagSlugs,
+		TagMatchAny:        filters.TagMatchAny,
 	}
 }
 
@@ -1756,9 +1848,9 @@ func (s *ShowService) SearchShows(query string) ([]*contracts.ShowSearchResult, 
 
 	pattern := shared.LikePattern(query)
 	visible, visibleArgs := shared.VisibleShowPredicateSQL("shows", contracts.ShowViewer{})
-	args := append([]interface{}{pattern, pattern}, visibleArgs...)
+	args := append([]interface{}{pattern, pattern, pattern}, visibleArgs...)
 
-	// Single query: select shows whose title matches OR any artist on the
+	// Single query: select shows whose title matches OR any performer on the
 	// bill matches, then resolve headliner/venue via correlated subqueries.
 	// DISTINCT on shows.id prevents duplicate rows when both title and
 	// multiple artists match.
@@ -1789,6 +1881,13 @@ func (s *ShowService) SearchShows(query string) ([]*contracts.ShowSearchResult, 
 				 WHERE sa.show_id = shows.id
 				 ORDER BY sa.position ASC, sa.artist_id ASC
 				 LIMIT 1),
+				-- A show with neither an artist nor a title is known by its
+				-- first text-only name.
+				(SELECT t.act_name
+				 FROM show_text_acts t
+				 WHERE t.show_id = shows.id AND TRIM(shows.title) = ''
+				 ORDER BY t.position ASC, t.id ASC
+				 LIMIT 1),
 				''
 			) AS headliner_name,
 			COALESCE(
@@ -1803,8 +1902,10 @@ func (s *ShowService) SearchShows(query string) ([]*contracts.ShowSearchResult, 
 		FROM shows
 		LEFT JOIN show_artists sa_match ON sa_match.show_id = shows.id
 		LEFT JOIN artists a_match ON a_match.id = sa_match.artist_id
-		WHERE (shows.title ILIKE ? OR a_match.name ILIKE ?)
+		WHERE (shows.title ILIKE ? OR a_match.name ILIKE ?
+		       OR EXISTS (SELECT 1 FROM show_text_acts t WHERE t.show_id = shows.id AND t.act_name ILIKE ?))
 		  AND `+visible+`
+		  AND `+shared.NotPartyNightSQL("shows")+`
 	`, args...).Rows()
 
 	if err != nil {
@@ -2032,9 +2133,9 @@ func (s *ShowService) ApproveShow(showID uint, verifyVenues bool) (*contracts.Sh
 
 	var response *contracts.ShowResponse
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		// Get the show
+		// Locked so an overlapping change is judged against the committed status.
 		var show catalogm.Show
-		if err := tx.Preload("Venues").First(&show, showID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Venues").First(&show, showID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperrors.ErrShowNotFound(showID)
 			}
@@ -2044,6 +2145,13 @@ func (s *ShowService) ApproveShow(showID uint, verifyVenues bool) (*contracts.Sh
 		// Verify the show is pending or rejected
 		if show.Status != catalogm.ShowStatusPending && show.Status != catalogm.ShowStatusRejected {
 			return fmt.Errorf("show cannot be approved (current status: %s)", show.Status)
+		}
+		// The duplicate rule for a show with no artist leaves rejected shows out, so
+		// the night can have been listed again since.
+		if show.Status == catalogm.ShowStatusRejected {
+			if err := checkGoingPublic(tx, show); err != nil {
+				return err
+			}
 		}
 
 		// Update show status to approved (clear rejection reason if previously rejected)
@@ -2311,6 +2419,11 @@ func (s *ShowService) PublishShow(showID uint, userID uint, isAdmin bool) (*cont
 			if show.SubmittedBy == nil || *show.SubmittedBy != userID {
 				return apperrors.ErrShowPublishUnauthorized(showID)
 			}
+		}
+
+		// The duplicate rule for a show with no artist leaves private shows out.
+		if err := checkGoingPublic(tx, show); err != nil {
+			return err
 		}
 
 		// Always set status to approved - unverified venues show city-only until verified
@@ -2621,7 +2734,12 @@ func suppressPositionInferenceWhenHeadlinerNamed(artists []contracts.CreateShowA
 	if !headlinerNamed || !anySilent {
 		return artists
 	}
+	return suppressPositionInference(artists)
+}
 
+// suppressPositionInference pins every act that stated no role as not the
+// headliner. A bill that a text-only name opens needs it too (billUnderTextActs).
+func suppressPositionInference(artists []contracts.CreateShowArtist) []contracts.CreateShowArtist {
 	suppressed := make([]contracts.CreateShowArtist, len(artists))
 	copy(suppressed, artists)
 	for i := range suppressed {
@@ -2637,9 +2755,10 @@ func suppressPositionInferenceWhenHeadlinerNamed(artists []contracts.CreateShowA
 	return suppressed
 }
 
-// associateArtists associates artists with a show, creating new artists if needed
+// associateArtists associates artists with a show, creating new artists if needed.
+// The result is never nil, so an empty bill serializes as [].
 func (s *ShowService) associateArtists(tx *gorm.DB, showID uint, requestArtists []contracts.CreateShowArtist) ([]contracts.ArtistResponse, error) {
-	var artists []contracts.ArtistResponse
+	artists := make([]contracts.ArtistResponse, 0, len(requestArtists))
 
 	billed := make(map[uint]bool, len(requestArtists))
 	for position, requestArtist := range requestArtists {
@@ -3076,7 +3195,8 @@ func (s *ShowService) fetchBillsForShows(showIDs []uint) map[uint][]contracts.Ar
 func (s *ShowService) buildShowResponse(show *catalogm.Show) *contracts.ShowResponse {
 	bills := s.fetchBillsForShows([]uint{show.ID})
 	publicIDs := shared.BatchPublicUserIDs(s.db, []uint{shared.UserIDOrZero(show.SubmittedBy)})
-	return assembleShowResponse(show, bills[show.ID], publicIDs)
+	textActs := s.textActsForShows([]uint{show.ID})
+	return assembleShowResponse(show, bills[show.ID], textActs[show.ID], publicIDs)
 }
 
 // buildShowResponses converts a page of Show models to responses, resolving the
@@ -3102,11 +3222,12 @@ func (s *ShowService) buildShowResponses(shows []catalogm.Show) []*contracts.Sho
 		submitterIDs[i] = shared.UserIDOrZero(shows[i].SubmittedBy)
 	}
 	bills := s.fetchBillsForShows(showIDs)
+	textActs := s.textActsForShows(showIDs)
 	publicIDs := shared.BatchPublicUserIDs(s.db, submitterIDs)
 
 	responses := make([]*contracts.ShowResponse, len(shows))
 	for i := range shows {
-		responses[i] = assembleShowResponse(&shows[i], bills[shows[i].ID], publicIDs)
+		responses[i] = assembleShowResponse(&shows[i], bills[shows[i].ID], textActs[shows[i].ID], publicIDs)
 	}
 	return responses
 }
@@ -3116,7 +3237,7 @@ func (s *ShowService) buildShowResponses(shows []catalogm.Show) []*contracts.Sho
 // is what lets the list paths batch. This is the single definition of the
 // ShowResponse shape: every producer on ShowService ends here. publicIDs is
 // shared.BatchPublicUserIDs over the submitters.
-func assembleShowResponse(show *catalogm.Show, artists []contracts.ArtistResponse, publicIDs map[uint]*uint) *contracts.ShowResponse {
+func assembleShowResponse(show *catalogm.Show, artists []contracts.ArtistResponse, textActs []catalogm.ShowTextAct, publicIDs map[uint]*uint) *contracts.ShowResponse {
 	// A show with no billed artists must serialize as [], not null: the field
 	// carries no omitempty, so a nil slice would tell the client the bill is
 	// unknown rather than empty.
@@ -3176,6 +3297,9 @@ func assembleShowResponse(show *catalogm.Show, artists []contracts.ArtistRespons
 		RejectionCategory: show.RejectionCategory,
 		Venues:            venues,
 		Artists:           artists,
+		TextActs:          shared.ShowTextActResponses(textActs, len(artists)),
+		NightKind:         show.NightKind,
+		IsPartyNight:      show.IsPartyNight,
 		CreatedAt:         show.CreatedAt,
 		UpdatedAt:         show.UpdatedAt,
 		IsSoldOut:         show.IsSoldOut,
@@ -3241,6 +3365,10 @@ func (s *ShowService) ExportShowToMarkdown(showID uint) ([]byte, string, error) 
 	if show.AgeRequirement != nil && *show.AgeRequirement != "" {
 		frontmatter.Show.AgeRequirement = *show.AgeRequirement
 	}
+	if show.NightKind != nil {
+		frontmatter.Show.NightKind = *show.NightKind
+	}
+	frontmatter.Show.IsPartyNight = show.IsPartyNight
 
 	// Build venues
 	for _, venue := range show.Venues {
@@ -3339,6 +3467,18 @@ func (s *ShowService) ExportShowToMarkdown(showID uint) ([]byte, string, error) 
 			artistData.Social.Website = *artist.Social.Website
 		}
 		frontmatter.Artists = append(frontmatter.Artists, artistData)
+	}
+
+	textActs, err := shared.BatchLoadShowTextActs(s.db, []uint{show.ID})
+	if err != nil {
+		return nil, "", err
+	}
+	for _, act := range textActs[show.ID] {
+		frontmatter.TextActs = append(frontmatter.TextActs, contracts.ExportTextActData{
+			Name:     act.ActName,
+			Kind:     shared.DerefOrEmpty(act.ActKind),
+			Position: act.StatedPosition(),
+		})
 	}
 
 	// Marshal frontmatter to YAML
@@ -3458,8 +3598,8 @@ func (s *ShowService) PreviewShowImport(content []byte) (*contracts.ImportPrevie
 		response.CanImport = false
 	}
 
-	if len(parsed.Frontmatter.Artists) == 0 {
-		response.Warnings = append(response.Warnings, "No artists specified")
+	if err := requireArtistOrTitle(len(parsed.Frontmatter.Artists), parsed.Frontmatter.Show.Title); err != nil {
+		response.Warnings = append(response.Warnings, apperrors.ErrShowArtistOrTitleRequired().Message)
 		response.CanImport = false
 	}
 
@@ -3565,6 +3705,17 @@ func (s *ShowService) PreviewShowImport(content []byte) (*contracts.ImportPrevie
 		return response, nil
 	}
 
+	if _, err := NormalizeShowTextActs(importReq.TextActs); err != nil {
+		response.Warnings = append(response.Warnings, "Invalid text act: "+err.Error())
+		response.CanImport = false
+		return response, nil
+	}
+	if _, err := NormalizeShowNightKind(importReq.NightKind); err != nil {
+		response.Warnings = append(response.Warnings, "Invalid kind of night: "+err.Error())
+		response.CanImport = false
+		return response, nil
+	}
+
 	probe, err := newShowDedupProbe(s.db, importReq)
 	if err != nil {
 		return nil, err
@@ -3572,6 +3723,12 @@ func (s *ShowService) PreviewShowImport(content []byte) (*contracts.ImportPrevie
 	message, _, err := probe.findDuplicate(s.db)
 	if err != nil {
 		return nil, err
+	}
+	if len(importReq.Artists) == 0 && strings.TrimSpace(importReq.Title) != "" {
+		message, _, err = FindDuplicateTitle(s.db, importReq.Title, importReq.EventDate, importReq.Venues)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if message != "" {
 		response.Warnings = append(response.Warnings, "Warning: "+message)
@@ -3728,6 +3885,11 @@ func showImportCreateRequest(parsed *contracts.ParsedShowImport, isAdmin bool) (
 		requestArtists = append(requestArtists, entry)
 	}
 
+	var requestTextActs []contracts.CreateShowTextAct
+	for _, act := range parsed.Frontmatter.TextActs {
+		requestTextActs = append(requestTextActs, contracts.CreateShowTextAct(act))
+	}
+
 	return &contracts.CreateShowRequest{
 		Title:            parsed.Frontmatter.Show.Title,
 		EventDate:        eventDate,
@@ -3739,6 +3901,9 @@ func showImportCreateRequest(parsed *contracts.ParsedShowImport, isAdmin bool) (
 		Description:      parsed.Description,
 		Venues:           requestVenues,
 		Artists:          requestArtists,
+		TextActs:         requestTextActs,
+		NightKind:        parsed.Frontmatter.Show.NightKind,
+		IsPartyNight:     parsed.Frontmatter.Show.IsPartyNight,
 		SubmitterIsAdmin: isAdmin,
 	}, nil
 }

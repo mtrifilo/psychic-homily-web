@@ -111,16 +111,16 @@ func (s *CollectionService) renderNotes(notes *string) string {
 	return s.renderMarkdown(*notes)
 }
 
-// loadUserForLimitCheck loads (User.IsAdmin, User.UserTier) for the given
-// userID. Returns (nil, nil) when the user is not found — the caller treats
-// "no user" as "not admin, default tier" and lets the limit check run, since
-// silently letting orphan creator IDs through would defeat the cap. Any
-// other DB error is wrapped and returned. PSY-358.
+// loadUserRoleAndTier loads (User.IsAdmin, User.UserTier) for the given
+// userID. Returns (nil, nil) when the user is not found, which every caller
+// treats as "not admin, default tier": a limit check still runs, since letting
+// orphan creator IDs through would defeat the cap, and a show is seen as a
+// stranger sees it. Any other DB error is wrapped and returned. PSY-358.
 //
 // We deliberately re-query rather than relying on a cached User pulled from
 // JWT claims so a tier upgrade applied between login and Create takes effect
 // immediately (one of the AC's for PSY-358).
-func (s *CollectionService) loadUserForLimitCheck(userID uint) (*authm.User, error) {
+func (s *CollectionService) loadUserRoleAndTier(userID uint) (*authm.User, error) {
 	if userID == 0 {
 		return nil, nil
 	}
@@ -132,7 +132,7 @@ func (s *CollectionService) loadUserForLimitCheck(userID uint) (*authm.User, err
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("failed to load user for limit check: %w", err)
+		return nil, fmt.Errorf("failed to load user role and tier: %w", err)
 	}
 	return &u, nil
 }
@@ -173,7 +173,7 @@ func (s *CollectionService) countOwnedByForkStatus(userID uint, forked bool) (in
 // silently widen the gate. Returns nil when the user is allowed to create
 // another collection. PSY-358.
 func (s *CollectionService) enforceOwnedCollectionLimit(userID uint) error {
-	user, err := s.loadUserForLimitCheck(userID)
+	user, err := s.loadUserRoleAndTier(userID)
 	if err != nil {
 		return err
 	}
@@ -209,7 +209,7 @@ func (s *CollectionService) enforceOwnedCollectionLimit(userID uint) error {
 // fork soft cap. Forks have their own bucket — they do NOT count toward
 // the per-tier owned cap. Admins bypass. PSY-358.
 func (s *CollectionService) enforceForkLimit(userID uint) error {
-	user, err := s.loadUserForLimitCheck(userID)
+	user, err := s.loadUserRoleAndTier(userID)
 	if err != nil {
 		return err
 	}
@@ -315,8 +315,8 @@ func (s *CollectionService) CreateCollection(creatorID uint, req *contracts.Crea
 }
 
 // CloneCollection creates a new collection owned by callerID by copying
-// title (suffixed with " (fork)"), description, and all items (including
-// per-item notes and positions) from the source collection. Sets
+// title (suffixed with " (fork)"), description, and the items the source's page
+// shows (including per-item notes and positions). Sets
 // `forked_from_collection_id` to the source ID. PSY-351.
 //
 // Visibility: matches GetBySlug. Source must be public OR owned by the caller,
@@ -392,8 +392,11 @@ func (s *CollectionService) CloneCollection(srcSlug string, callerID uint) (*con
 		// Copy items. We re-query the items rather than relying on a
 		// preloaded slice so we can order them deterministically and
 		// tolerate concurrent edits to the source.
+		//
+		// An item the page leaves out is not copied: the copy would hand its
+		// show id and note to whoever made it.
 		var srcItems []communitym.CollectionItem
-		if err := tx.Where("collection_id = ?", srcID).
+		if err := s.scopeToVisibleItems(tx).Where("collection_id = ?", srcID).
 			Order("position ASC, created_at ASC").
 			Find(&srcItems).Error; err != nil {
 			return fmt.Errorf("failed to load source items: %w", err)
@@ -1207,7 +1210,41 @@ func (s *CollectionService) DeleteCollection(slug string, userID uint, isAdmin b
 	return collection.ID, nil
 }
 
-// AddItem adds an entity to a collection
+// collectionShowNotFound refuses a show id, with one text for a show that does
+// not exist and one the caller may not see. The words are the detail route's;
+// here they travel as an invalid request, or as a row error of a bulk add.
+const collectionShowNotFound = "Show not found"
+
+// callerViewer is userID as a viewer of shows, for a method that is not handed
+// the caller's role. Answers to one caller about a show they named take the REAL
+// viewer, unlike scopeToVisibleShows, which decides the contents of a shared
+// listing.
+func (s *CollectionService) callerViewer(userID uint) (contracts.ShowViewer, error) {
+	user, err := s.loadUserRoleAndTier(userID)
+	if err != nil {
+		return contracts.ShowViewer{}, err
+	}
+	return contracts.ShowViewer{UserID: userID, IsAdmin: user != nil && user.IsAdmin}, nil
+}
+
+// entityHiddenFrom reports whether an entity is a show that does not exist or
+// that viewer may not see. Every other entity type answers false.
+func (s *CollectionService) entityHiddenFrom(viewer contracts.ShowViewer, entityType string, entityID uint) (bool, error) {
+	if entityType != communitym.CollectionEntityShow {
+		return false, nil
+	}
+	visible, err := shared.VisibleShowIDs(s.db, []uint{entityID}, viewer)
+	if err != nil {
+		return false, err
+	}
+	return !visible[entityID], nil
+}
+
+// AddItem adds an entity to a collection.
+//
+// A show that does not exist, or that the caller may not see, is refused before
+// the duplicate check, so the answer does not say whether the collection holds
+// it.
 func (s *CollectionService) AddItem(slug string, userID uint, req *contracts.AddCollectionItemRequest) (*contracts.CollectionItemResponse, uint, error) {
 	if s.db == nil {
 		return nil, 0, fmt.Errorf("database not initialized")
@@ -1245,6 +1282,18 @@ func (s *CollectionService) AddItem(slug string, userID uint, req *contracts.Add
 	// Validate notes length on save (mirrors comment body limit).
 	if req.Notes != nil && len(*req.Notes) > contracts.MaxCollectionItemNotesLength {
 		return nil, 0, fmt.Errorf("notes exceed maximum length of %d characters", contracts.MaxCollectionItemNotesLength)
+	}
+
+	viewer, err := s.callerViewer(userID)
+	if err != nil {
+		return nil, 0, err
+	}
+	hidden, err := s.entityHiddenFrom(viewer, req.EntityType, req.EntityID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if hidden {
+		return nil, 0, apperrors.ErrCollectionInvalidRequest(collectionShowNotFound)
 	}
 
 	// Check for duplicate
@@ -1309,7 +1358,8 @@ func (s *CollectionService) AddItem(slug string, userID uint, req *contracts.Add
 // BulkAddItems adds a batch of items to a collection in a single transaction
 // with partial-success semantics. Valid rows commit together; per-row
 // validation / duplicate failures are returned in Errors and do not roll
-// back the successful inserts. PSY-823.
+// back the successful inserts. PSY-823. A show AddItem would refuse is a
+// validation failure, decided before the duplicate check for the same reason.
 //
 // The handler is responsible for emitting the one audit-log entry per
 // bulk-add invocation — the service intentionally does NOT fan out per-row
@@ -1361,6 +1411,21 @@ func (s *CollectionService) BulkAddItems(slug string, userID uint, req *contract
 		existingKeys[fmt.Sprintf("%s:%d", it.EntityType, it.EntityID)] = true
 	}
 
+	var showIDs []uint
+	for _, in := range req.Items {
+		if in.EntityType == communitym.CollectionEntityShow {
+			showIDs = append(showIDs, in.EntityID)
+		}
+	}
+	viewer, err := s.callerViewer(userID)
+	if err != nil {
+		return nil, 0, err
+	}
+	visibleShows, err := shared.VisibleShowIDs(s.db, showIDs, viewer)
+	if err != nil {
+		return nil, 0, err
+	}
+
 	var maxPosition int
 	posRow := s.db.Model(&communitym.CollectionItem{}).
 		Where("collection_id = ?", collection.ID).
@@ -1399,6 +1464,15 @@ func (s *CollectionService) BulkAddItems(slug string, userID uint, req *contract
 				RowIndex:  i,
 				ErrorCode: contracts.BulkAddItemErrorValidation,
 				Message:   fmt.Sprintf("Notes exceed maximum length of %d characters", contracts.MaxCollectionItemNotesLength),
+			})
+			continue
+		}
+
+		if in.EntityType == communitym.CollectionEntityShow && !visibleShows[in.EntityID] {
+			response.Errors = append(response.Errors, contracts.BulkAddCollectionItemError{
+				RowIndex:  i,
+				ErrorCode: contracts.BulkAddItemErrorValidation,
+				Message:   collectionShowNotFound,
 			})
 			continue
 		}
@@ -1747,6 +1821,9 @@ func festivalSubtitle(city, state string, editionYear int) *string {
 // forbidden for one in this collection, which is membership. Without isAdmin,
 // because an item response carries the item's entity name, slug and the display
 // name of whoever added it, and no collection READ grants an admin any of that.
+//
+// An item whose show the caller may not see answers as an item that does not
+// exist, before the permission check: the response carries its show id and note.
 func (s *CollectionService) UpdateItem(slug string, itemID uint, userID uint, isAdmin bool, req *contracts.UpdateCollectionItemRequest) (*contracts.CollectionItemResponse, uint, error) {
 	if s.db == nil {
 		return nil, 0, fmt.Errorf("database not initialized")
@@ -1768,6 +1845,14 @@ func (s *CollectionService) UpdateItem(slug string, itemID uint, userID uint, is
 			return nil, 0, apperrors.ErrCollectionItemNotFound(itemID)
 		}
 		return nil, 0, fmt.Errorf("failed to get collection item: %w", err)
+	}
+
+	hidden, err := s.entityHiddenFrom(contracts.ShowViewer{UserID: userID, IsAdmin: isAdmin}, item.EntityType, item.EntityID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if hidden {
+		return nil, 0, apperrors.ErrCollectionItemNotFound(itemID)
 	}
 
 	// Check permission: collection creator, item adder, or admin
@@ -1813,6 +1898,10 @@ func (s *CollectionService) UpdateItem(slug string, itemID uint, userID uint, is
 // RemoveItem removes an item from a collection.
 //
 // Gated on UpdateItem's terms: before the item lookup, and with no isAdmin term.
+// Whoever may remove an item may remove one whose show is hidden from them, since
+// the answer carries nothing about it. That needs an item id they already hold:
+// neither the collection's page nor GetUserCollectionsContainingEntity gives it
+// out while the show is hidden. Everyone else is told the item does not exist.
 func (s *CollectionService) RemoveItem(slug string, itemID uint, userID uint, isAdmin bool) (uint, error) {
 	if s.db == nil {
 		return 0, fmt.Errorf("database not initialized")
@@ -1838,6 +1927,13 @@ func (s *CollectionService) RemoveItem(slug string, itemID uint, userID uint, is
 
 	// Check permission: collection creator, item adder, or admin
 	if collection.CreatorID != userID && !shared.IsSameUser(item.AddedByUserID, userID) && !isAdmin {
+		hidden, err := s.entityHiddenFrom(contracts.ShowViewer{UserID: userID, IsAdmin: isAdmin}, item.EntityType, item.EntityID)
+		if err != nil {
+			return 0, err
+		}
+		if hidden {
+			return 0, apperrors.ErrCollectionItemNotFound(itemID)
+		}
 		return 0, apperrors.ErrCollectionForbidden(slug)
 	}
 
@@ -2264,7 +2360,7 @@ func (s *CollectionService) GetUserCollections(userID uint, search string, limit
 // id so the popover's uncheck→remove affordance can DELETE by item id without
 // a second round-trip.
 //
-// Single round-trip; one indexed lookup. The UNIQUE(collection_id,
+// One indexed lookup for the memberships. The UNIQUE(collection_id,
 // entity_type, entity_id) constraint guarantees one row per collection, so no
 // Distinct is needed. Caller scopes the result to the candidate collections
 // shown in the popover by intersecting with the user's own collection list
@@ -2278,24 +2374,21 @@ func (s *CollectionService) GetUserCollectionsContainingEntity(userID uint, enti
 		return []contracts.ContainingCollectionItem{}, nil
 	}
 
-	// NOT gated on the ENTITY's visibility, deliberately.
-	//
-	// This lookup is scoped to the CALLER's own collections and answers one
-	// question: which of your collections already hold this entity. What it
-	// reports about the entity is something the caller put there themselves, so
-	// it discloses nothing about the show to anyone else, and there is no oracle
-	// to close.
-	//
-	// Gating it would create a bug rather than fix one. A show that is
-	// unpublished after being added would stop pre-checking in the popover, so
-	// the collection renders unchecked; clicking it calls AddItem, which finds
-	// the existing row and errors on the uniqueness constraint; and the item
-	// cannot be removed through the popover either, because the popover no longer
-	// believes it is there. The owner is left unable to curate their own list.
-	//
-	// What the collection PUBLISHES is gated instead, in batchResolveEntityNames
-	// and buildItemResponses, which is where a reader other than the owner
-	// actually looks.
+	// A show the caller may not see is in no collection, the answer a show that
+	// does not exist gets. The caller's subscriptions are in scope here, so an
+	// item may be somebody else's. The cost is that an owner cannot find such an
+	// item in their own collection until the show is visible to them again.
+	viewer, err := s.callerViewer(userID)
+	if err != nil {
+		return nil, err
+	}
+	hidden, err := s.entityHiddenFrom(viewer, entityType, entityID)
+	if err != nil {
+		return nil, err
+	}
+	if hidden {
+		return []contracts.ContainingCollectionItem{}, nil
+	}
 
 	// Mirror GetUserCollections's scope: collections the user CREATED or
 	// is SUBSCRIBED to, and the same visibility rule on top. The subscribed
@@ -2308,7 +2401,7 @@ func (s *CollectionService) GetUserCollectionsContainingEntity(userID uint, enti
 
 	served, servedArgs := shared.ServedCollectionPredicateSQL("collections", contracts.ShowViewer{UserID: userID})
 	items := []contracts.ContainingCollectionItem{}
-	err := s.db.Model(&communitym.CollectionItem{}).
+	err = s.db.Model(&communitym.CollectionItem{}).
 		Select("collection_items.collection_id AS collection_id, collection_items.id AS item_id").
 		Joins("JOIN collections ON collections.id = collection_items.collection_id").
 		Where("collection_items.entity_type = ? AND collection_items.entity_id = ?", entityType, entityID).

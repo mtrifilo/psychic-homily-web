@@ -146,7 +146,6 @@ type UnsubscribeRequest struct {
 // there: no body, no rows-affected count, so there is nothing for a gate to
 // withhold and no oracle for one to close. Gating it would add a failure mode
 // and remove the last direct path to a row the watching list already hides.
-// Same reasoning as GetUserCollectionsContainingEntity.
 //
 // It does NOT rest on "otherwise the mail keeps coming": the fan-out gate stops
 // that. The row simply persists, invisible, and this is what removes it.

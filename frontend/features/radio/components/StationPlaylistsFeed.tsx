@@ -3,9 +3,18 @@
 import { Fragment, useState } from 'react'
 import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
-import { BracketLink, DenseTable, SectionHeader } from '@/components/shared'
+import { BracketLink, DenseTable, SectionHeader, formatCount } from '@/components/shared'
+import { BRACKET_TAP_TARGET_CLASS } from '@/components/shared/showAllLink'
+import { cn } from '@/lib/utils'
 import { useStationEpisodes } from '../hooks/useStationEpisodes'
 import { AirDateCellContent, airDateCellText } from './AirDateCell'
+import {
+  PlayedCell,
+  STACKED_DATE_CELL_CLASS,
+  STACKED_LINE_CELL_CLASS,
+  STACKED_PLAYLIST_LAYOUT as LAYOUT,
+  TracksCell,
+} from './StackedPlaylistCells'
 import type { RadioStationDetail, RadioStationEpisodeRow } from '../types'
 
 const INITIAL_LIMIT = 10
@@ -27,6 +36,8 @@ interface StationPlaylistsFeedProps {
  * Pagination is in-place: start at 10 rows, "More playlists" grows the query
  * limit by 20 (keepPreviousData keeps the table stable while the larger page
  * loads) up to the API's limit cap of 100.
+ *
+ * Below `sm` each row stacks, as in the show page's playlist archive.
  */
 export function StationPlaylistsFeed({ station }: StationPlaylistsFeedProps) {
   const [limit, setLimit] = useState(INITIAL_LIMIT)
@@ -56,32 +67,40 @@ export function StationPlaylistsFeed({ station }: StationPlaylistsFeedProps) {
 
       {!isLoading && episodes.length > 0 && (
         <>
-          <DenseTable variant="bare">
-            <thead>
-              <tr>
-                <th className="w-16">Date</th>
-                <th>Show</th>
-                <th>Played</th>
-                <th className="text-right w-16">Tracks</th>
+          <DenseTable variant="bare" {...LAYOUT.table}>
+            <thead {...LAYOUT.head}>
+              <tr {...LAYOUT.headRow}>
+                <th {...LAYOUT.columnHeader} className="w-16">Date</th>
+                <th {...LAYOUT.columnHeader}>Show</th>
+                <th {...LAYOUT.columnHeader}>Played</th>
+                <th {...LAYOUT.columnHeader} className="text-right w-16">Tracks</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody {...LAYOUT.body}>
               {episodes.map(row => (
                 <PlaylistRow key={row.id} row={row} />
               ))}
             </tbody>
           </DenseTable>
 
-          <div className="flex items-baseline gap-2 mt-2">
+          <div className="mt-2 flex items-baseline gap-2 max-sm:mt-0">
             {canLoadMore && (
               <BracketLink
                 label={isFetching ? 'Loading…' : 'More playlists'}
                 onClick={() => setLimit(l => Math.min(l + LOAD_MORE_STEP, MAX_LIMIT))}
                 disabled={isFetching}
+                className={BRACKET_TAP_TARGET_CLASS}
               />
             )}
-            <span className="font-data text-xs text-muted-foreground">
-              showing {episodes.length} of {total} playlists
+            <span
+              className={cn(
+                'font-data text-xs text-muted-foreground',
+                // The control's tap area supplies the space above; without it
+                // the count needs its own.
+                !canLoadMore && 'max-sm:mt-2'
+              )}
+            >
+              Showing {formatCount(episodes.length)} of {formatCount(total)} playlists
             </span>
           </div>
         </>
@@ -107,8 +126,14 @@ function PlaylistRow({ row }: { row: RadioStationEpisodeRow }) {
   )
 
   return (
-    <tr>
-      <td className="whitespace-nowrap font-data text-xs uppercase text-muted-foreground align-top">
+    <tr {...LAYOUT.row}>
+      <td
+        {...LAYOUT.cell}
+        className={cn(
+          'whitespace-nowrap font-data text-xs uppercase text-muted-foreground align-top',
+          STACKED_DATE_CELL_CLASS
+        )}
+      >
         <Link
           href={playlistUrl}
           className="hover:text-foreground transition-colors"
@@ -121,7 +146,7 @@ function PlaylistRow({ row }: { row: RadioStationEpisodeRow }) {
           />
         </Link>
       </td>
-      <td>
+      <td {...LAYOUT.cell} className={STACKED_LINE_CELL_CLASS}>
         <Link
           href={showUrl}
           className="font-medium text-foreground hover:text-link transition-colors"
@@ -129,10 +154,13 @@ function PlaylistRow({ row }: { row: RadioStationEpisodeRow }) {
           {row.show_name}
         </Link>
       </td>
-      <td className="text-muted-foreground">
+      <PlayedCell
+        isEmpty={!row.artist_preview?.length}
+        className="text-muted-foreground"
+      >
         <ArtistPreview artists={row.artist_preview} />
-      </td>
-      <td className="text-right text-muted-foreground">{row.play_count}</td>
+      </PlayedCell>
+      <TracksCell count={row.play_count} />
     </tr>
   )
 }

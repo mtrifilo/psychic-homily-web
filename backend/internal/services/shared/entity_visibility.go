@@ -271,7 +271,8 @@ func PublicEntityTypeArmsSQL(entityTypeExpr, entityIDExpr string) string {
 // PublicListedEntityTypeArmsSQL is PublicEntityTypeArmsSQL for a row a public
 // LISTING counts: a collection-typed row passes only where a public-tier
 // listing may carry the collection (PublicListedCollectionSQL), which also
-// requires a public creator profile. Every other type's arm is the same. It
+// requires a public creator profile, and a show-typed row only where the show is
+// not a party night (NotPartyNightSQL). Every other type's arm is the same. It
 // binds nothing.
 //
 // Both expressions are SQL the CALLER controls and must be literals in the
@@ -293,7 +294,7 @@ func publicEntityTypeArmsSQL(entityTypeExpr, entityIDExpr string, listed bool) s
 
 // publicEntityArmFor returns the ANONYMOUS-reader arm that judges ONE gated
 // entity type, binding nothing. listed selects the listing tier for the
-// collection arm.
+// collection and show arms.
 //
 // commentEntityArmFor's public twin, and it fails closed on the same terms: a
 // gated rule with no arm here EXCLUDES every row of its type rather than
@@ -301,8 +302,11 @@ func publicEntityTypeArmsSQL(entityTypeExpr, entityIDExpr string, listed bool) s
 func publicEntityArmFor(entityType, entityTypeExpr, entityIDExpr string, listed bool) string {
 	switch entityVisibilityRules[entityType] {
 	case ruleShow:
-		return commentEntityArmSQL(entityTypeExpr, CommentEntityTypeShow,
-			showExistsSQL(entityIDExpr, PublicShowPredicateSQL(visibleShowsAlias)))
+		visible := PublicShowPredicateSQL(visibleShowsAlias)
+		if listed {
+			visible += " AND " + NotPartyNightSQL(visibleShowsAlias)
+		}
+		return commentEntityArmSQL(entityTypeExpr, CommentEntityTypeShow, showExistsSQL(entityIDExpr, visible))
 	case ruleCollection:
 		if listed {
 			return commentEntityArmSQL(entityTypeExpr, CommentEntityTypeCollection,

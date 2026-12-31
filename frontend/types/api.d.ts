@@ -8613,11 +8613,11 @@ export interface components {
             /** Format: int64 */
             id?: number;
             instagram_handle?: string;
-            /** @description Legacy headliner flag. Ignored when set_type is present, which is authoritative. Omit it to say nothing about this act's slot; an act that states neither field is read as the headliner only when it is first on the bill AND no other act names a headliner. Sending false states that this act is not the headliner and holds bill position out of it. */
+            /** @description Legacy headliner flag. Ignored when set_type is present, which is authoritative. Omit it to say nothing about this act's slot; an act that states neither field is read as the headliner only when it is first on the bill, text_acts included, AND no other act names a headliner. Sending false states that this act is not the headliner and holds bill position out of it. */
             is_headliner?: boolean;
             name?: string;
             /**
-             * @description Curated bill role. Authoritative over is_headliner when present. Omit when the slot is not known; the show then stores 'performer', meaning 'on the bill, slot unknown', which must not be rendered as a role. One exception: an act that omits BOTH this and is_headliner is stored 'headliner' when it is first on a bill where no act names a headliner. Once any act does name one (by either field), the acts that stated nothing store 'performer' rather than being inferred from list position.
+             * @description Curated bill role. Authoritative over is_headliner when present. Omit when the slot is not known; the show then stores 'performer', meaning 'on the bill, slot unknown', which must not be rendered as a role. One exception: an act that omits BOTH this and is_headliner is stored 'headliner' when it is first on a bill, text_acts included, where no act names a headliner. Once any act does name one (by either field), the acts that stated nothing store 'performer' rather than being inferred from list position.
              * @enum {string}
              */
             set_type?: "headliner" | "direct_support" | "opener" | "special_guest" | "dj" | "performer";
@@ -10309,8 +10309,8 @@ export interface components {
             age_requirement?: string;
             /** @description Admin only. If true, accept an event_date more than 18 months ahead, which is otherwise refused. */
             allow_far_future_date?: boolean;
-            /** @description List of artists in the show */
-            artists: components["schemas"]["Artist"][] | null;
+            /** @description List of artists in the show. A show needs an artist or a title: without an artist, title is required. */
+            artists?: components["schemas"]["Artist"][] | null;
             /** @description City where the show takes place */
             city: string;
             /** @description Show description */
@@ -10330,6 +10330,8 @@ export interface components {
              * @description Event date and time
              */
             event_date: string;
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. Default false. */
+            is_party_night?: boolean;
             /** @description If true, show is private and only visible to submitter */
             is_private?: boolean;
             /**
@@ -10337,6 +10339,8 @@ export interface components {
              * @description When the first set starts (RFC3339)
              */
             music_at?: string;
+            /** @description The kind of night in the source's words, for example dance party. Omit when the source does not say. It does not mark a party night; is_party_night does. */
+            night_kind?: string;
             /**
              * Format: double
              * @description Ticket price (advance price when a door price is also given)
@@ -10344,6 +10348,8 @@ export interface components {
             price?: number;
             /** @description State where the show takes place */
             state: string;
+            /** @description Performers on the bill that have no artist page. A name that is also one of the artists is not kept. */
+            text_acts?: components["schemas"]["ShowTextActInput"][] | null;
             /** @description Ticket purchase URL */
             ticket_url?: string;
             /** @description Show title (optional) */
@@ -10945,6 +10951,8 @@ export interface components {
             /** Format: double */
             door_price?: number;
             event_date: string;
+            is_party_night?: boolean;
+            night_kind?: string;
             /** Format: double */
             price?: number;
             state?: string;
@@ -10985,12 +10993,15 @@ export interface components {
             doorsAt?: string;
             eventDate: string;
             isCancelled: boolean;
+            isPartyNight?: boolean;
             isSoldOut: boolean;
             musicAt?: string;
+            nightKind?: string;
             /** Format: double */
             price?: number;
             state?: string;
             status: string;
+            textActs?: components["schemas"]["ExportedShowTextAct"][] | null;
             title: string;
             venues: components["schemas"]["ExportedVenue"][] | null;
         };
@@ -10999,6 +11010,12 @@ export interface components {
             /** Format: int64 */
             position: number;
             setType: string;
+        };
+        ExportedShowTextAct: {
+            kind?: string;
+            name: string;
+            /** Format: int64 */
+            position?: number;
         };
         ExportedVenue: {
             address?: string;
@@ -15379,9 +15396,13 @@ export interface components {
             id: number;
             image_url: string | null;
             is_cancelled: boolean;
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list, on its venue's page and with the people who saved it, not on scene pages, home, explore, search or charts, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
+            is_party_night: boolean;
             is_sold_out: boolean;
             /** Format: date-time */
             music_at: string | null;
+            /** @description The kind of night in the source's words, for example dance party. Null when the source does not say. */
+            night_kind: string | null;
             /** Format: double */
             price: number | null;
             rejection_category?: string;
@@ -15402,6 +15423,8 @@ export interface components {
             submitted_by?: number;
             submitted_by_name?: string;
             submitted_by_username?: string;
+            /** @description Performers on the bill that have no artist page, in bill order. Empty when there are none. */
+            text_acts: components["schemas"]["ShowTextActResponse"][] | null;
             ticket_url?: string;
             title: string;
             /** Format: date-time */
@@ -16265,9 +16288,13 @@ export interface components {
             id: number;
             image_url: string | null;
             is_cancelled: boolean;
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list, on its venue's page and with the people who saved it, not on scene pages, home, explore, search or charts, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
+            is_party_night: boolean;
             is_sold_out: boolean;
             /** Format: date-time */
             music_at: string | null;
+            /** @description The kind of night in the source's words, for example dance party. Null when the source does not say. */
+            night_kind: string | null;
             /** Format: double */
             price: number | null;
             rejection_category?: string;
@@ -16286,6 +16313,8 @@ export interface components {
             submitted_by?: number;
             submitted_by_name?: string;
             submitted_by_username?: string;
+            /** @description Performers on the bill that have no artist page, in bill order. Empty when there are none. */
+            text_acts: components["schemas"]["ShowTextActResponse"][] | null;
             ticket_url?: string;
             title: string;
             /** Format: date-time */
@@ -16301,6 +16330,28 @@ export interface components {
             slug: string;
             title: string;
             venue_name: string;
+        };
+        ShowTextActInput: {
+            /** @description What the performer is in the source's words, for example DJ set. Omit when the source does not say. */
+            kind?: string;
+            /** @description The performer's name in the source's words. Unique on the bill, whatever its case. */
+            name: string;
+            /**
+             * Format: int64
+             * @description 0-based place on the whole bill, artists included. Omit to bill the performer after everyone else. A place past the end of the bill, or one an earlier text act holds, reads as the nearest free one, and counts again when the bill grows.
+             */
+            position?: number;
+        };
+        ShowTextActResponse: {
+            /** @description What the source calls the act, in its words. Null when it does not say. */
+            kind: string | null;
+            /** @description The performer's name, in the source's words. No artist page exists for it, so render it without a link. */
+            name: string;
+            /**
+             * Format: int64
+             * @description 0-based place on the whole bill, artists included. To build the bill, take artists in order and insert each text act at its position, lowest position first.
+             */
+            position: number;
         };
         ShowTimelineEntry: {
             city: string;
@@ -17047,7 +17098,7 @@ export interface components {
         UpdateShowRequestBody: {
             /** @description Age requirement */
             age_requirement?: string;
-            /** @description List of artists for the show */
+            /** @description List of artists for the show, replacing the stored ones. Omitted, or empty on its own, it leaves them. An empty list sent together with text_acts takes every artist off the bill, which the show then needs a title for. */
             artists?: components["schemas"]["Artist"][] | null;
             /** @description City where the show takes place */
             city?: string;
@@ -17070,11 +17121,15 @@ export interface components {
             event_date?: string;
             /** @description Show flyer image URL */
             image_url?: string;
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. Omitted or null leaves it. */
+            is_party_night?: boolean;
             /**
              * Format: date-time
              * @description When the first set starts (RFC3339). Null clears it.
              */
             music_at?: string | null;
+            /** @description The kind of night in the source's words. Omitted or null leaves it; an empty string clears it. */
+            night_kind?: string;
             /**
              * Format: double
              * @description Ticket price (advance price when a door price is also set). Null clears it.
@@ -17084,6 +17139,8 @@ export interface components {
             state?: string;
             /** @description Revision summary describing the change */
             summary?: string;
+            /** @description Performers without an artist page, replacing the stored ones. Omitted or null leaves them, so an edit that sends only artists keeps the text-only names. An empty list removes them. A name that is also one of the artists is not kept. */
+            text_acts?: components["schemas"]["ShowTextActInput"][];
             /** @description Ticket purchase URL */
             ticket_url?: string;
             /** @description Show title */
@@ -17110,9 +17167,13 @@ export interface components {
             id: number;
             image_url: string | null;
             is_cancelled: boolean;
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list, on its venue's page and with the people who saved it, not on scene pages, home, explore, search or charts, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
+            is_party_night: boolean;
             is_sold_out: boolean;
             /** Format: date-time */
             music_at: string | null;
+            /** @description The kind of night in the source's words, for example dance party. Null when the source does not say. */
+            night_kind: string | null;
             /** @description Artists that became orphaned (0 shows) after this update */
             orphaned_artists?: components["schemas"]["OrphanedArtist"][] | null;
             /** Format: double */
@@ -17133,6 +17194,8 @@ export interface components {
             submitted_by?: number;
             submitted_by_name?: string;
             submitted_by_username?: string;
+            /** @description Performers on the bill that have no artist page, in bill order. Empty when there are none. */
+            text_acts: components["schemas"]["ShowTextActResponse"][] | null;
             ticket_url?: string;
             title: string;
             /** Format: date-time */
@@ -17620,11 +17683,17 @@ export interface components {
             /** Format: int64 */
             id: number;
             is_cancelled: boolean;
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list, on its venue's page and with the people who saved it, not on scene pages, home, explore, search or charts, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
+            is_party_night: boolean;
             is_sold_out: boolean;
+            /** @description The kind of night in the source's words, for example dance party. Null when the source does not say. */
+            night_kind: string | null;
             /** Format: double */
             price: number | null;
             slug: string;
             state: string | null;
+            /** @description Performers on the bill that have no artist page, in bill order. Empty when there are none. */
+            text_acts: components["schemas"]["ShowTextActResponse"][] | null;
             title: string;
         };
         VenueShowYearCount: {
@@ -17658,14 +17727,14 @@ export interface components {
             /** Format: int64 */
             id: number;
             image_url: string | null;
-            /** @description The most recent past approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false. Absent when the venue has none. Drawn on the exact complement of the boundary upcoming_show_count uses, so no show is both. */
+            /** @description The most recent past approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false, and party nights are left out. Absent when the venue has none. Drawn on the exact complement of the boundary upcoming_show_count uses, so no show is both. */
             last_show?: components["schemas"]["VenueListShowRef"];
             /** Format: double */
             latitude?: number;
             /** Format: double */
             longitude?: number;
             name: string;
-            /** @description The soonest upcoming approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false. Absent when the venue has none, which is exactly when upcoming_show_count is zero. */
+            /** @description The soonest upcoming approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false, and party nights are left out. Absent when the venue has none, which is exactly when upcoming_show_count is zero. */
             next_show?: components["schemas"]["VenueListShowRef"];
             next_show_artists?: string[] | null;
             next_show_date?: string;
@@ -34274,6 +34343,8 @@ export interface operations {
                  * @example all
                  */
                 tag_match?: "all" | "any";
+                /** @description If true, leave out party nights: shows marked is_party_night with no artist on the bill */
+                exclude_party_nights?: boolean;
             };
             header?: never;
             path?: never;
@@ -34475,6 +34546,8 @@ export interface operations {
                  * @example all
                  */
                 tag_match?: "all" | "any";
+                /** @description If true, leave out party nights: shows marked is_party_night with no artist on the bill */
+                exclude_party_nights?: boolean;
             };
             header?: never;
             path?: never;
@@ -36664,6 +36737,8 @@ export interface operations {
                 time_filter?: "upcoming" | "past" | "all";
                 /** @description Filter to a single venue-local calendar year. 0 (default) returns every year. Use /venues/{venue_id}/shows/years to discover which years have shows. */
                 year?: number;
+                /** @description If true, leave out party nights: shows marked is_party_night with no artist on the bill */
+                exclude_party_nights?: boolean;
             };
             header?: never;
             path: {

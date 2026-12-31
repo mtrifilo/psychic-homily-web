@@ -59,8 +59,8 @@ vi.mock('@/components/filters', () => ({
 }))
 
 import {
+  HOME_SHOW_CITIES_FIRST_SCREEN_KEY,
   HOME_UPCOMING_FIRST_SCREEN_KEY,
-  SHOW_CITIES_FIRST_SCREEN_KEY,
 } from '../api'
 import { HomeShowList } from './HomeShowList'
 
@@ -107,8 +107,8 @@ type GeoBehaviour =
   | { kind: 'deferred' }
 
 const OMAHA = { city: 'Omaha', state: 'NE' }
-const UNFILTERED_LIST = 'GET /shows/upcoming?limit=5'
-const OMAHA_LIST = 'GET /shows/upcoming?limit=5&cities=Omaha%2CNE'
+const UNFILTERED_LIST = 'GET /shows/upcoming?limit=5&exclude_party_nights=true'
+const OMAHA_LIST = 'GET /shows/upcoming?limit=5&exclude_party_nights=true&cities=Omaha%2CNE'
 const SEEDED_BATCH = 'POST /shows/saves/batch {"show_ids":[1,2,3,4,5]}'
 const OMAHA_BATCH = 'POST /shows/saves/batch {"show_ids":[11,12,13]}'
 
@@ -199,7 +199,7 @@ function renderHomeList({
       listPage(seededRows),
       { updatedAt: 0 }
     )
-    queryClient.setQueryData(SHOW_CITIES_FIRST_SCREEN_KEY, citiesPayload, {
+    queryClient.setQueryData(HOME_SHOW_CITIES_FIRST_SCREEN_KEY, citiesPayload, {
       updatedAt: 0,
     })
   }

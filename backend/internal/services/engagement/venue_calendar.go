@@ -129,9 +129,13 @@ func (s *VenueCalendarService) GenerateVenueFeed(idOrSlug string, frontendURL st
 		return nil, err
 	}
 
-	artistsByShow, err := s.artistNamesByShow(shows)
+	showIDs := make([]uint, len(shows))
+	for i, show := range shows {
+		showIDs[i] = show.ID
+	}
+	artistsByShow, err := shared.BatchResolveShowBillNames(s.db, showIDs)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to get show bills: %w", err)
 	}
 
 	payload := s.buildCalendar(venue, shows, artistsByShow, frontendURL)
@@ -177,6 +181,7 @@ func (s *VenueCalendarService) upcomingShowsForVenue(venue *contracts.VenueDetai
 		Joins("JOIN shows ON show_venues.show_id = shows.id").
 		Where("show_venues.venue_id = ? AND shows.status = ? AND shows.event_date >= ?",
 			venue.ID, catalogm.ShowStatusApproved, startOfLocalToday).
+		Where(shared.NotPartyNightSQL("shows")).
 		Order("shows.event_date ASC").
 		Limit(venueFeedShowLimit).
 		Pluck("show_venues.show_id", &showIDs).Error
@@ -192,49 +197,6 @@ func (s *VenueCalendarService) upcomingShowsForVenue(venue *contracts.VenueDetai
 		return nil, fmt.Errorf("failed to get venue shows: %w", err)
 	}
 	return shows, nil
-}
-
-// artistNamesByShow batch-loads the billing for every show in one pair of
-// queries (not one per show) and returns names in billed order.
-func (s *VenueCalendarService) artistNamesByShow(shows []catalogm.Show) (map[uint][]string, error) {
-	names := make(map[uint][]string, len(shows))
-	if len(shows) == 0 {
-		return names, nil
-	}
-
-	showIDs := make([]uint, len(shows))
-	for i, show := range shows {
-		showIDs[i] = show.ID
-	}
-
-	var billing []catalogm.ShowArtist
-	if err := s.db.Where("show_id IN ?", showIDs).Order("position ASC").Find(&billing).Error; err != nil {
-		return nil, fmt.Errorf("failed to get show billing: %w", err)
-	}
-	if len(billing) == 0 {
-		return names, nil
-	}
-
-	artistIDs := make([]uint, 0, len(billing))
-	for _, row := range billing {
-		artistIDs = append(artistIDs, row.ArtistID)
-	}
-
-	var artists []catalogm.Artist
-	if err := s.db.Where("id IN ?", artistIDs).Find(&artists).Error; err != nil {
-		return nil, fmt.Errorf("failed to get show artists: %w", err)
-	}
-	byID := make(map[uint]string, len(artists))
-	for _, artist := range artists {
-		byID[artist.ID] = artist.Name
-	}
-
-	for _, row := range billing {
-		if name, ok := byID[row.ArtistID]; ok {
-			names[row.ShowID] = append(names[row.ShowID], name)
-		}
-	}
-	return names, nil
 }
 
 // buildCalendar renders the VCALENDAR. Every value that originates in

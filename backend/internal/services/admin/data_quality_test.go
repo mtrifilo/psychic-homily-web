@@ -238,6 +238,58 @@ func (suite *DataQualityServiceIntegrationTestSuite) TestArtistsMissingLinks() {
 	suite.Equal(1, items[1].ShowCount)
 }
 
+// The show counts are served on the public contribute page, so they count the
+// shows the public may see. The alias list's threshold counts the same shows.
+func (suite *DataQualityServiceIntegrationTestSuite) TestShowCounts_IgnoreHiddenShows() {
+	viewer := suite.createUser("hidden-counts@test.local")
+	artist := suite.createArtist("Mixed Bills", nil)
+	atThreshold := suite.createArtist("Five Public Bills", nil)
+	venue := suite.createVenue("Mixed Room", "Phoenix", "AZ", true, nil)
+	suite.followArtist(viewer.ID, artist.ID)
+
+	for i := range 5 {
+		show := suite.createShow(fmt.Sprintf("Public %d", i), catalogm.ShowStatusApproved, nil)
+		suite.linkShowArtist(show.ID, atThreshold.ID, 0)
+		if i < 2 {
+			suite.linkShowArtist(show.ID, artist.ID, 1)
+			suite.linkShowVenue(show.ID, venue.ID)
+		}
+	}
+	for _, status := range []catalogm.ShowStatus{
+		catalogm.ShowStatusPending, catalogm.ShowStatusPrivate, catalogm.ShowStatusRejected,
+	} {
+		show := suite.createShow(fmt.Sprintf("Hidden %s", status), status, nil)
+		suite.linkShowArtist(show.ID, artist.ID, 0)
+		suite.linkShowArtist(show.ID, atThreshold.ID, 1)
+		suite.linkShowVenue(show.ID, venue.ID)
+	}
+
+	for category, want := range map[string]map[string]int{
+		"artists_missing_links":             {artist.Name: 2, atThreshold.Name: 5},
+		"artists_missing_location":          {artist.Name: 2, atThreshold.Name: 5},
+		"artists_no_aliases":                {atThreshold.Name: 5},
+		"venues_missing_social":             {venue.Name: 2},
+		categoryFollowedArtistsMissingLinks: {artist.Name: 2},
+	} {
+		items, total, err := suite.service.GetContributeCategoryItems(category, &viewer.ID, 25, 0)
+		suite.Require().NoError(err, category)
+		got := map[string]int{}
+		for _, item := range items {
+			got[item.Name] = item.ShowCount
+		}
+		suite.Equal(want, got, category)
+		suite.EqualValues(len(want), total, category)
+	}
+
+	summary, err := suite.service.GetContributeSummary(nil)
+	suite.Require().NoError(err)
+	for _, c := range summary.Categories {
+		if c.Key == "artists_no_aliases" {
+			suite.Equal(1, c.Count, "the summary counts the rows the list holds")
+		}
+	}
+}
+
 // =============================================================================
 // TESTS: GetCategoryItems - Artists Missing Location
 // =============================================================================

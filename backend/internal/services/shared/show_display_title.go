@@ -16,7 +16,7 @@ const UntitledShow = "Untitled Show"
 // known by who is playing, so a surface that prints shows.title alone prints
 // nothing for nearly every show.
 //
-// billNames is the bill in billing order (BatchResolveShowArtistNames). A
+// billNames is the bill in billing order (BatchResolveShowBillNames). A
 // billCap above zero names at most that many acts and counts the rest as
 // "+N more"; zero or less names the whole bill. A whitespace-only title or
 // name counts as absent.

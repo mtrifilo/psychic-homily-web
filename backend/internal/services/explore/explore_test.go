@@ -478,3 +478,24 @@ func (s *ExploreServiceIntegrationSuite) TestGetUpcomingShows_TiedBillPicksLowes
 	s.Assert().Equal("Tied Lower ID", resp.Shows[0].HeadlinerName,
 		"a bill tied on rank and position must resolve to the lowest artist_id")
 }
+
+func (s *ExploreServiceIntegrationSuite) TestGetUpcomingShows_ShowsWithNoArtist() {
+	concert := s.createShowInCity("Film Music Live", 3, "Phoenix", "AZ")
+	party := s.createShowInCity("Emo Night", 4, "Phoenix", "AZ")
+	s.Require().NoError(s.db.Exec("UPDATE shows SET is_party_night = TRUE WHERE id = ?", party.ID).Error)
+
+	untitled := s.createShowInCity("", 5, "Phoenix", "AZ")
+	for _, id := range []uint{concert.ID, untitled.ID} {
+		s.Require().NoError(s.db.Create(&catalogm.ShowTextAct{ShowID: id, ActName: "Tribute Band"}).Error)
+	}
+
+	resp, err := s.exploreService.GetUpcomingShows(10, 0, nil)
+	s.Require().NoError(err)
+	s.EqualValues(2, resp.Total, "a party night is not listed")
+	s.Require().Len(resp.Shows, 2)
+	s.Equal(concert.ID, resp.Shows[0].ID)
+	s.Equal("Film Music Live", resp.Shows[0].Title)
+	s.Empty(resp.Shows[0].HeadlinerName)
+	s.Equal(untitled.ID, resp.Shows[1].ID)
+	s.Equal("Tribute Band", resp.Shows[1].HeadlinerName, "nothing else names the show")
+}

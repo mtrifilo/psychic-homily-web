@@ -138,8 +138,8 @@ const (
 // Artist show alerts (PSY-1896) are the one that is genuinely concurrency-safe:
 // they claim each (user, show, channel) through a partial UNIQUE with ON
 // CONFLICT DO NOTHING, so a second replica loses the race at the database and
-// sends nothing. That is the shape the scene pass still needs. The two caveats
-// below are the remaining ones, and both matter the moment a second replica is
+// sends nothing. That is the shape the scene pass still needs. The caveat
+// below is the remaining one, and it matters the moment a second replica is
 // configured (and this poller's own doc advertises SKIP LOCKED as making that
 // safe):
 //
@@ -153,12 +153,8 @@ const (
 //     scene_follow_notify.go — out of scope here, but it is the prerequisite for
 //     running more than one replica. uq_notification_log_artist_show_alert is
 //     the same pattern applied to one discriminator, so it is the worked example.
-//   - Not idempotent for STATISTICS either: processUserMatches bumps each matching
-//     filter's match_count and last_matched_at before reaching the dedup check, so
-//     a re-processed job inflates counters users can see. Pre-existing behaviour
-//     (admin batch approve does the same), left alone here.
 //
-// Both are reasons the reclaim window wants to stay generous.
+// It is a reason the reclaim window wants to stay generous.
 type ShowNotifyOutboxPoller struct {
 	db      *gorm.DB
 	matcher showMatcher
@@ -613,7 +609,7 @@ func (p *ShowNotifyOutboxPoller) finalize(ctx context.Context, ids []uint, updat
 // What makes the residual risk tolerable rather than merely accepted: an early
 // reclaim here is not a duplicate notification. The re-processed show finds its
 // own notification_log rows from the first pass and delivers nothing, so the cost
-// is a burned attempt and an inflated per-filter match_count, not a second email.
+// is a burned attempt, not a second email.
 func (p *ShowNotifyOutboxPoller) reclaimStale(ctx context.Context) {
 	p.queue.ReclaimStale(ctx, p.staleReclaim, strandedInProcessing)
 }

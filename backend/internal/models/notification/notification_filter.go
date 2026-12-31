@@ -119,22 +119,27 @@ func (NotificationLog) TableName() string {
 // channel value is identical by design.
 const (
 	// NotificationChannelInApp is the channel value for in-app notification_log
-	// rows surfaced by the bell/inbox (vs the "email" channel used by the
-	// show-filter matcher). On a show row it means a scene follow, which sends no
-	// email.
+	// rows surfaced by the bell/inbox. On a show row it means no email went with
+	// it.
 	NotificationChannelInApp = "in_app"
 
 	// NotificationChannelEmail is the channel value for rows that stand for an
-	// email. It is also what the per-user daily email budget counts
-	// (maxFilterEmailsPerDay), which is the reason a row exists for the email
-	// lane at all.
+	// email that was sent or claimed for sending. Claimed counts: a row whose
+	// email the daily cap refused or the provider rejected keeps this value.
 	//
-	// Read the column honestly: it says WHICH LANE a row belongs to, not which
-	// lanes the user has enabled. The bell renders rows of either channel today
-	// (the show-filter writer stamps "email" on rows that are the user's only
-	// in-app record), so it is NOT a visibility switch for that writer. PSY-1896's rows are the exception and say so at their own read
-	// site: they use one row per lane, and the email lane is not a bell entry.
+	// It is not a visibility switch. A filter's show row with this value is the
+	// user's bell entry as well as the record of the email, while the two-lane
+	// alert types (artist, venue, release digest) use one row per lane and their
+	// email row is not a bell entry.
+	//
+	// Filter rows written before 2027 can carry it although the filter's email was
+	// off, so an old row cannot be read as proof of an email.
 	NotificationChannelEmail = "email"
+
+	// NotificationChannelEmailOnly is the channel value for a filter's show row
+	// that records an email about a show the user already has in the bell. It is
+	// never a bell entry.
+	NotificationChannelEmailOnly = "email_only"
 
 	// NotificationEntityShow is the entity_type the show-filter matcher and the
 	// scene-follow fanout write. Spelled once here so a cross-system dedup can

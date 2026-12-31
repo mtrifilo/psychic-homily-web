@@ -302,6 +302,7 @@ func TestInboxVisibleRows(t *testing.T) {
 			"every two-lane alert type must have its email lane hidden")
 	}
 	assert.Contains(t, pred, "nl.channel = 'email'")
+	assert.Contains(t, pred, "NOT (nl.channel = 'email_only')")
 	assert.True(t, strings.HasPrefix(pred, "NOT "),
 		"it must EXCLUDE shapes, never restrict the read to one channel")
 	assert.NotContains(t, pred, "= 'in_app'",
@@ -748,19 +749,16 @@ func (s *NotificationFilterSuite) TestArtistAlert_EarlierSceneRowLeavesTheEmailO
 	s.Len(entries, 1, "the scene entry stays the only bell entry for this show")
 }
 
-// The daily email budget must count EMAILS, not rows. The filter
-// writer stamps channel='email' on rows that were only ever in-app records, so
-// a shared whole-channel count would let a busy filter starve an opt-in alert
-// email, permanently: the in-app lane is already claimed, so no later pass
-// retries it.
-func (s *NotificationFilterSuite) TestArtistAlert_EmailBudgetIgnoresRowsThatWereNeverEmails() {
+// The follow alerts have a daily allowance of their own, so a busy filter's
+// emails must not use it up.
+func (s *NotificationFilterSuite) TestArtistAlert_EmailBudgetIgnoresFilterEmails() {
 	capture := s.withCapturedEmail()
 
 	userID := s.createTestUser()
 	artistID := s.createTestArtist("Oneida")
 	s.followArtistWithAlerts(userID, artistID, `{"alerts":{"shows":{"email":true}}}`)
 
-	// A day's worth of filter rows: channel='email', no mail sent.
+	// More than a day's worth of filter emails.
 	for i := 0; i < maxFilterEmailsPerDay+5; i++ {
 		s.Require().NoError(s.db.Exec(`
 			INSERT INTO notification_log (user_id, entity_type, entity_id, channel, sent_at)
@@ -771,7 +769,7 @@ func (s *NotificationFilterSuite) TestArtistAlert_EmailBudgetIgnoresRowsThatWere
 	showID := s.createTestShow("Oneida at Valley Bar", []uint{artistID}, []uint{venueID})
 
 	s.Require().NoError(s.svc.MatchAndNotify(s.loadShow(showID)))
-	s.Len(capture.sent, 1, "rows that were never emails must not spend the email allowance")
+	s.Len(capture.sent, 1, "filter emails must not spend the follow alerts' allowance")
 }
 
 // TestArtistAlert_InboxRowNamesTheArtistAndLinksTheShow covers the read-path

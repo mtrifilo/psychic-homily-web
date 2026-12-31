@@ -4621,10 +4621,9 @@ artists:
 	suite.Contains(resp.Warnings, "No venues specified")
 }
 
-func (suite *ShowServiceIntegrationTestSuite) TestPreviewShowImport_MissingArtists() {
+func (suite *ShowServiceIntegrationTestSuite) TestPreviewShowImport_MissingArtistsAndTitle() {
 	content := []byte(`---
 show:
-  title: "No Artists Show"
   event_date: "2026-08-01T20:00:00Z"
   status: "pending"
 venues:
@@ -4639,7 +4638,7 @@ venues:
 	suite.Require().NoError(err)
 	suite.Require().NotNil(resp)
 	suite.False(resp.CanImport)
-	suite.Contains(resp.Warnings, "No artists specified")
+	suite.Contains(resp.Warnings, "Add an artist or a show title.")
 }
 
 // =============================================================================

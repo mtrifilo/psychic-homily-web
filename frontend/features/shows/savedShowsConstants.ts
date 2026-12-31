@@ -14,3 +14,9 @@
  * infinite query's first page all read this one value.
  */
 export const SAVED_SHOWS_COLLAPSED_COUNT = 4
+
+/**
+ * Library's step once a list is opened: the first "Load more" fills it to this
+ * many rows, each later one adds this many.
+ */
+export const SAVED_SHOWS_PAGE_SIZE = 50

@@ -197,6 +197,13 @@ describe('VenueCard', () => {
     expect(screen.queryByTestId('favorite-button')).not.toBeInTheDocument()
   })
 
+  it('asks for the venue\'s shows without its party nights', () => {
+    render(<VenueCard venue={makeVenue()} />)
+    expect(mockUseVenueShows).toHaveBeenCalledWith(
+      expect.objectContaining({ excludePartyNights: true })
+    )
+  })
+
   describe('expand/collapse behavior', () => {
     it('has expandable header when venue has shows', () => {
       render(<VenueCard venue={makeVenue({ upcoming_show_count: 3 })} />)

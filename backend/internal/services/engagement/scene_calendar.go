@@ -14,6 +14,7 @@ import (
 	"psychic-homily-backend/db"
 	"psychic-homily-backend/internal/logger"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/utils"
 )
 
@@ -194,6 +195,9 @@ func (s *SceneCalendarService) GenerateSceneFeed(slug string, frontendURL string
 	if err != nil {
 		return nil, err
 	}
+	if err := s.addTextOnlyBills(shows); err != nil {
+		return nil, err
+	}
 
 	payload := buildSceneCalendar(city, state, shows, revisions, frontendURL)
 
@@ -347,6 +351,29 @@ func (s *SceneCalendarService) showCalendarRevisions(shows []contracts.SceneShow
 		revisions[row.ID] = row
 	}
 	return revisions, nil
+}
+
+// addTextOnlyBills gives each show with no artist the text-only names on its
+// bill, as the other feeds that carry the event do. The scene payload leaves them
+// out of a titled show, because a scene page prints ArtistNames before the title;
+// a calendar event prints the title first.
+func (s *SceneCalendarService) addTextOnlyBills(shows []contracts.SceneShowSummary) error {
+	ids := make([]uint, 0, len(shows))
+	for _, show := range shows {
+		if len(show.ArtistNames) == 0 {
+			ids = append(ids, show.ID)
+		}
+	}
+	names := make(map[uint][]string, len(ids))
+	if err := shared.AddTextOnlyBills(s.db, names, ids); err != nil {
+		return fmt.Errorf("failed to get scene show bills: %w", err)
+	}
+	for i := range shows {
+		if bill, ok := names[shows[i].ID]; ok {
+			shows[i].ArtistNames = bill
+		}
+	}
+	return nil
 }
 
 // buildSceneCalendar renders the VCALENDAR. Every value that originates in

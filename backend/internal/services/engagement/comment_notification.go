@@ -27,11 +27,10 @@ import (
 // In-app notification channel + entity type constants for comment-driven
 // rows in `notification_log`. These let the inbox / bell surface render
 // comment reply + mention notifications alongside the existing show-filter
-// rows (channel="email") with no schema change. PSY-595.
+// rows with no schema change. PSY-595.
 const (
 	// NotificationChannelInApp is the channel value written for in-app
-	// notification_log rows (vs the existing "email" channel used by the
-	// show-filter matcher).
+	// notification_log rows.
 	NotificationChannelInApp = "in_app"
 
 	// NotificationEntityCommentReply marks a notification_log row created

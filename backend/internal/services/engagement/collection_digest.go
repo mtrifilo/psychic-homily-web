@@ -262,12 +262,34 @@ func (s *CollectionDigestService) runDigestCycle() {
 			continue
 		}
 
+		// Asked again for each email: a cycle sends one email at a time, and a
+		// show can be hidden after queryCandidates kept it. On a failed lookup
+		// nothing is sent and no cursor moves.
+		var showIDs []uint
+		for _, cb := range ub.byCollection {
+			for _, it := range cb.items {
+				if it.EntityType == communitym.CollectionEntityShow {
+					showIDs = append(showIDs, it.EntityID)
+				}
+			}
+		}
+		publicShows, err := shared.VisibleShowIDs(s.db, showIDs, contracts.ShowViewer{})
+		if err != nil {
+			s.logger.Error("failed to check digest shows", "user_id", ub.userID, "error", err)
+			errorCount++
+			continue
+		}
+
 		groups := make([]contracts.CollectionDigestGroup, 0, len(ub.collectionOrder))
+		mailedCollectionIDs := make([]uint, 0, len(ub.collectionOrder))
 		for _, cid := range ub.collectionOrder {
 			cb := ub.byCollection[cid]
 			collectionURL := s.buildCollectionURL(cb.slug)
 			items := make([]contracts.CollectionDigestEntry, 0, len(cb.items))
 			for _, it := range cb.items {
+				if it.EntityType == communitym.CollectionEntityShow && !publicShows[it.EntityID] {
+					continue
+				}
 				items = append(items, contracts.CollectionDigestEntry{
 					EntityType: it.EntityType,
 					EntityName: s.resolveEntityName(it.EntityType, it.EntityID),
@@ -275,6 +297,10 @@ func (s *CollectionDigestService) runDigestCycle() {
 					AddedBy:    digestDisplayName(it.adderUser()),
 				})
 			}
+			if len(items) == 0 {
+				continue
+			}
+			mailedCollectionIDs = append(mailedCollectionIDs, cid)
 			groups = append(groups, contracts.CollectionDigestGroup{
 				CollectionTitle: cb.title,
 				CollectionURL:   collectionURL,
@@ -315,8 +341,7 @@ func (s *CollectionDigestService) runDigestCycle() {
 		// Done after a successful send (or after a deliberate skip when
 		// email is not configured) so a transient send error in a future
 		// cycle doesn't lose items.
-		collectionIDs := ub.collectionOrder
-		if err := s.markDigested(ub.userID, collectionIDs, now); err != nil {
+		if err := s.markDigested(ub.userID, mailedCollectionIDs, now); err != nil {
 			s.logger.Error("failed to update last_digest_sent_at",
 				"user_id", ub.userID, "error", err)
 			// Don't bump errorCount — the email did go out; this is a
@@ -384,12 +409,21 @@ func (s *CollectionDigestService) queryCandidates(now time.Time) ([]digestCandid
 	// answers not found, so the link would be dead. Its subscription cursor is
 	// not advanced, so its items go out once the creator is reopened.
 	//
+	// An item whose show the public may not see now is left out, as the
+	// collection's page leaves it out, whatever the show's status was when it was
+	// added. A collection with nothing else new is not mailed and keeps its
+	// cursor, so the item goes out once the show is public again. A collection
+	// mailed for another item moves its cursor past this one, which is then not
+	// mailed later: a cursor per collection cannot hold back one item.
+	//
 	// A closed ADDER matches no added_by row, so the item goes out under the
 	// label digestDisplayName gives a missing adder and no closed account is
 	// named. An item whose adder's account was deleted has no added_by_user_id
 	// and goes out the same way. It cannot be the subscriber's own: deleting an
 	// account deletes its subscriptions.
 	servedToSubscriber := shared.ServedCollectionRecipientPredicateSQL("c", "cs.user_id")
+	itemVisible, itemVisibleArgs := shared.VisibleCollectionItemSQL("ci")
+	args := append([]interface{}{now}, itemVisibleArgs...)
 	err := s.db.Raw(`
 		SELECT
 			cs.user_id,
@@ -420,8 +454,9 @@ func (s *CollectionDigestService) queryCandidates(now time.Time) ([]digestCandid
 		WHERE `+authm.LiveAccountSQL("u")+`
 			AND COALESCE(up.notify_on_collection_digest, FALSE) = TRUE
 			AND `+servedToSubscriber+`
+			AND `+itemVisible+`
 		ORDER BY cs.user_id ASC, c.id ASC, ci.created_at ASC
-	`, now).Scan(&rows).Error
+	`, args...).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("digest candidate query: %w", err)
 	}

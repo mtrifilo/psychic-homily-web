@@ -303,6 +303,43 @@ func (suite *SceneServiceIntegrationTestSuite) TestGetSceneCollections_TotalsCou
 	suite.Equal(1, got[0].ContributorCount)
 }
 
+// A party night at a scene venue is on the collection page, so it counts toward
+// the total, and on no scene page, so it is not scene-local.
+func (suite *SceneServiceIntegrationTestSuite) TestGetSceneCollections_PartyNightCountsOnlyInTheTotal() {
+	roomA, _ := suite.seedPhoenixRooms()
+	curator := suite.createUser()
+	band := suite.createArtist("Phoenix Band").ID
+	austin := suite.createArtistIn("Austin Band", "Austin", "TX").ID
+	night := suite.createApprovedShow("Emo Night", roomA, band, curator.ID, time.Now().UTC().AddDate(0, 0, 7))
+	suite.Require().NoError(suite.db.Exec("DELETE FROM show_artists WHERE show_id = ?", night.ID).Error)
+	mark := func(party bool) {
+		suite.Require().NoError(suite.db.Exec("UPDATE shows SET is_party_night = ? WHERE id = ?", party, night.ID).Error)
+	}
+
+	half := suite.createCollection("Half", curator.ID, true)
+	suite.addItems(half, curator.ID, communitym.CollectionEntityArtist, band)
+	suite.addItems(half, curator.ID, communitym.CollectionEntityShow, night.ID)
+	underHalf := suite.createCollection("Under Half", curator.ID, true)
+	suite.addItems(underHalf, curator.ID, communitym.CollectionEntityArtist, band, austin)
+	suite.addItems(underHalf, curator.ID, communitym.CollectionEntityShow, night.ID)
+
+	mark(true)
+	got, err := suite.sceneService.GetSceneCollections("Phoenix", "AZ", 5)
+	suite.Require().NoError(err)
+	suite.Require().Equal([]string{"Half"}, collectionTitles(got))
+	suite.Equal(1, got[0].SceneLocalItemCount)
+	suite.Equal(2, got[0].ItemCount)
+
+	// Without the mark the same show is a concert, and local.
+	mark(false)
+	got, err = suite.sceneService.GetSceneCollections("Phoenix", "AZ", 5)
+	suite.Require().NoError(err)
+	suite.ElementsMatch([]string{"Half", "Under Half"}, collectionTitles(got))
+	for _, row := range got {
+		suite.Equal(2, row.SceneLocalItemCount, row.Title)
+	}
+}
+
 // The tripwire for a seventh collection entity type. The rule splits every
 // member type into "can be scene-local" and "counts only toward the total",
 // and a new type that nobody classifies would silently join the DENOMINATOR:

@@ -182,6 +182,8 @@ type captureDigestEmailService struct {
 	calls      []digestEmailCall
 	fail       bool
 	configured bool
+	// onSend runs after each recorded send, for a change made mid-cycle.
+	onSend func()
 }
 
 type digestEmailCall struct {
@@ -247,6 +249,9 @@ func (m *captureDigestEmailService) SendCollectionDigestEmail(toEmail string, gr
 		}
 	}
 	m.calls = append(m.calls, digestEmailCall{ToEmail: toEmail, Groups: cp, UnsubscribeURL: unsubscribeURL})
+	if m.onSend != nil {
+		m.onSend()
+	}
 	return nil
 }
 
