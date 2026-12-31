@@ -7,12 +7,12 @@ import { Loader2 } from 'lucide-react'
 import * as Sentry from '@sentry/nextjs'
 import { HydrationBoundary } from '@tanstack/react-query'
 import { connection } from 'next/server'
-// From '@/features/shows/utils', not the '@/features/shows' barrel: this is the
-// route's only VALUE import from the feature, and the barrel re-exports the
-// whole client-component surface. Importing it through the barrel would keep
-// that surface eagerly reachable from this route and quietly undo the eviction
-// below. utils.ts has type-only imports of its own, so it costs nothing.
-import { byBillPosition, showTimingInput } from '@/features/shows/utils'
+// From the modules, not the '@/features/shows' barrel: the barrel re-exports the
+// whole client-component surface. Importing through it would keep that surface
+// eagerly reachable from this route and quietly undo the eviction below.
+// Neither module renders anything.
+import { showTimingInput } from '@/features/shows/utils'
+import { sentenceBill, showHeadline, showLeadName } from '@/features/shows/billView'
 // From the policy module, not the feature barrel, for the same eviction reason
 // the note above states: `showRails.ts` renders nothing.
 import { drawsNightRail, venueRailShowsUrl } from '@/features/shows/showRails'
@@ -147,14 +147,13 @@ export async function generateMetadata({ params }: ShowPageProps): Promise<Metad
   const show = await getShow(slug)
 
   if (show) {
-    const headliner = show.artists?.find(a => a.is_headliner)?.name || show.artists?.[0]?.name || 'Live Music'
     const venue = show.venues?.[0]
     // `showTimingInput`, not `venues[0].state` alone: a venue-less show carries
     // its own `state`, and reading the day on the venue's absent one would name
     // a different day here than the header, the stripe and the share card do.
     // The share card mirrors this same derivation for the same reason.
     const { title, description } = showSnippet({
-      headliner,
+      headliner: showLeadName(show),
       venue: venue?.name || 'TBA',
       city: venue ? venue.city : show.city,
       state: venue ? venue.state : show.state,
@@ -365,13 +364,13 @@ export default async function ShowPage({ params }: ShowPageProps) {
     },
   ])
 
-  const headliner = showData.artists?.find(a => a.is_headliner)?.name || showData.artists?.[0]?.name || 'Live Music'
-  const showName = showData.title || `${headliner} at ${showData.venues?.[0]?.name || 'TBA'}`
+  const showName = showHeadline(showData)
   const eventVenue = showData.venues?.[0]
-  // The bill as the header orders it, and the venue's own zone inputs, the
+  // The bill as the header orders it (with no artist on it, the title and the
+  // text-only names), and the venue's own zone inputs, the
   // ones `startDate` and `doorTime` are read in.
   const eventDescription = showEventDescription({
-    artists: [...(showData.artists ?? [])].sort(byBillPosition),
+    artists: sentenceBill(showData),
     venue: eventVenue?.name,
     city: eventVenue?.city,
     eventDate: showData.event_date,
@@ -384,7 +383,7 @@ export default async function ShowPage({ params }: ShowPageProps) {
   return (
     <>
       <JsonLd data={generateMusicEventSchema({
-        name: showData.title,
+        name: showName,
         date: showData.event_date,
         description: showData.description ?? undefined,
         is_cancelled: showData.is_cancelled,

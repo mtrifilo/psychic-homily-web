@@ -13,6 +13,8 @@ import {
   type ShowRelativeDay,
 } from '@/lib/utils/showDateBadge'
 import type { UnsaveSyncMode } from '../hooks/useSavedShows'
+import { showDisplayTitle } from '@/lib/utils/showDisplayTitle'
+import { titleFallbackNames } from '../billView'
 import type { ShowResponse } from '../types'
 import { ShowStatusBadge } from './ShowStatusBadge'
 
@@ -85,7 +87,9 @@ export function ShowRow({
     : formatDateLabel(show.event_date, show.state, timezone)
   // Null on a guessed zone; the column then holds the date alone.
   const startTime = formatShowTime(show.event_date, show.state, timezone)
-  const lineup = show.artists.map(a => a.name).join(' · ') || show.title
+  const lineup =
+    show.artists.map(a => a.name).join(' · ') ||
+    showDisplayTitle(show.title, titleFallbackNames(show))
 
   return (
     <article

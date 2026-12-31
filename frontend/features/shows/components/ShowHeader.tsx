@@ -28,8 +28,10 @@ import {
   billHometown,
   byBillPosition,
   showTimingInput,
-  splitBill,
 } from '../utils'
+import { billView } from '../billView'
+import { KindNote } from './PlainNames'
+import { UNTITLED_SHOW } from '@/lib/utils/showDisplayTitle'
 import type { ShowLifecycleState } from '@/lib/utils/showTiming'
 import type {
   ArtistResponse,
@@ -297,8 +299,11 @@ export function ShowHeader({
   // `artists[0]` / `artists.slice(1)` fallback below — is position-ordered.
   const artists = [...show.artists].sort(byBillPosition)
 
-  const { headliners: effectiveHeadliners, support: effectiveSupport } =
-    splitBill(artists)
+  const {
+    headliners: effectiveHeadliners,
+    plainLead,
+    support: effectiveSupport,
+  } = billView({ ...show, artists })
 
   // The spine's own place label. `||` rather than `??`, because
   // venues.city is free text and a blank string is as absent as a null here.
@@ -430,6 +435,12 @@ export function ShowHeader({
             column or a phone's width an unbreakable token would push the whole
             line past the viewport. */}
         <h1 className="text-2xl md:text-3xl font-bold leading-8 md:leading-9 break-words">
+          {effectiveHeadliners.length === 0 && (
+            <>
+              {plainLead?.name ?? UNTITLED_SHOW}
+              <KindNote kind={plainLead?.kind ?? null} className="text-base" />
+            </>
+          )}
           {effectiveHeadliners.map((artist, index) => (
             <span key={artist.id}>
               {/* Same rule as BillLabels' middot: the glyph is decoration and
@@ -472,8 +483,8 @@ export function ShowHeader({
           // first name without repeating the marker as text an assistive
           // reader would hear on every line.
           <div className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-lg text-muted-foreground break-words">
-            {effectiveSupport.map((artist, index) => (
-              <Fragment key={artist.id}>
+            {effectiveSupport.map(({ artist, plain }, index) => (
+              <Fragment key={artist ? artist.id : `plain-${index}`}>
                 {index === 0 ? (
                   // The trailing space is a real character: the marker and the
                   // name are separate grid cells, so the gap between them is
@@ -485,31 +496,38 @@ export function ShowHeader({
                   // tree; it exists only to fill the marker column.
                   <span />
                 )}
-                <div>
-                  {artist.slug ? (
-                    <Link
-                      href={`/artists/${artist.slug}`}
-                      prefetch={billLinkPrefetch(effectiveHeadliners.length + index)}
-                      className={ENTITY_LINK_CLASS.accent}
-                    >
-                      {artist.name}
-                    </Link>
-                  ) : (
-                    <span className="font-medium text-foreground">
-                      {artist.name}
-                    </span>
-                  )}
-                  {/* Both annotations at one size: they are the same class of
-                      fact and sit on the same line under an 18px name. */}
-                  <BillLabels labels={artist.labels} className="text-sm" />
-                  <BillHometown artist={artist} className="text-sm" />
-                  {/* LAST, after the hometown. The mock's locked sequence is
-                      name, labels, hometown with nothing interposed, and this
-                      annotation predates the mock (see
-                      SUPPORT_SET_TYPE_LABELS). Keeping it but putting it at
-                      the end of the line is what lets both be true. */}
-                  <SupportSetTypeLabel setType={artist.set_type} />
-                </div>
+                {plain ? (
+                  <div>
+                    <span>{plain.name}</span>
+                    <KindNote kind={plain.kind} className="text-sm" />
+                  </div>
+                ) : (
+                  <div>
+                    {artist.slug ? (
+                      <Link
+                        href={`/artists/${artist.slug}`}
+                        prefetch={billLinkPrefetch(effectiveHeadliners.length + index)}
+                        className={ENTITY_LINK_CLASS.accent}
+                      >
+                        {artist.name}
+                      </Link>
+                    ) : (
+                      <span className="font-medium text-foreground">
+                        {artist.name}
+                      </span>
+                    )}
+                    {/* Both annotations at one size: they are the same class of
+                        fact and sit on the same line under an 18px name. */}
+                    <BillLabels labels={artist.labels} className="text-sm" />
+                    <BillHometown artist={artist} className="text-sm" />
+                    {/* LAST, after the hometown. The mock's locked sequence is
+                        name, labels, hometown with nothing interposed, and this
+                        annotation predates the mock (see
+                        SUPPORT_SET_TYPE_LABELS). Keeping it but putting it at
+                        the end of the line is what lets both be true. */}
+                    <SupportSetTypeLabel setType={artist.set_type} />
+                  </div>
+                )}
               </Fragment>
             ))}
           </div>

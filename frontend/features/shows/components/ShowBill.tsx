@@ -7,7 +7,8 @@ import {
   type EntityLinkTier,
 } from '@/components/shared/entityLink'
 import { EN_DASH } from '../showArchive'
-import { splitBill } from '../utils'
+import { billView, type NamedShow } from '../billView'
+import { KindNote, PlainActName } from './PlainNames'
 
 /** Stands in for a bill nobody has recorded. */
 const ABSENT = EN_DASH
@@ -48,7 +49,13 @@ function ArtistLink({
   )
 }
 
-export interface ShowBillProps {
+export interface ShowBillProps
+  extends Pick<NamedShow<ShowBillArtist>, 'title' | 'night_kind' | 'text_acts'> {
+  /**
+   * `title`, `night_kind` and `text_acts` name a show with no artist, and add
+   * the text-only names to a bill that has one. A caller whose payload does not
+   * carry them omits them.
+   */
   artists: ShowBillArtist[]
   /** Struck through, and suppresses the sold-out badge. */
   isCancelled: boolean
@@ -79,24 +86,31 @@ export interface ShowBillProps {
  * restyled.
  */
 export function ShowBill({
+  title,
+  night_kind,
+  text_acts,
   artists,
   isCancelled,
   isSoldOut,
   afterBill,
   linkTreatment,
 }: ShowBillProps) {
-  const { headliners, support } = splitBill(artists)
+  const { headliners, plainLead, support } = billView({
+    title,
+    night_kind,
+    text_acts,
+    artists,
+  })
+  const hasLead = plainLead !== null || headliners.length > 0
   const restrained =
     linkTreatment === 'restrained' ? ENTITY_LINK_CLASS.restrained : undefined
 
   return (
     /* The badges sit OUTSIDE the bill branch on purpose. A show can reach this
-       cell with an empty `artists` array (the backend's minimum-one validation
-       tag is inert, and its artist resolution skips ids it cannot resolve), and
-       a cancelled show with no bill is the one row where the status is the only
-       thing the row has to say. */
+       cell with nothing to name it, and then the status is the only thing the
+       row has to say. */
     <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
-      {headliners.length > 0 ? (
+      {hasLead ? (
         <>
           <span
             className={cn(
@@ -104,6 +118,7 @@ export function ShowBill({
               isCancelled && 'line-through'
             )}
           >
+            {plainLead?.name}
             {headliners.map((artist, index) => (
               <span key={artist.id}>
                 {index > 0 && ', '}
@@ -113,19 +128,24 @@ export function ShowBill({
                 />
               </span>
             ))}
+            {plainLead && <KindNote kind={plainLead.kind} />}
           </span>
           {support.length > 0 && (
             <span className="text-muted-foreground">
               w/{' '}
-              {support.map((artist, index) => (
-                <span key={artist.id}>
+              {support.map(({ artist, plain }, index) => (
+                <span key={artist ? artist.id : `plain-${index}`}>
                   {index > 0 && ', '}
-                  <ArtistLink
-                    artist={artist}
-                    className={
-                      restrained ?? 'hover:text-foreground hover:underline'
-                    }
-                  />
+                  {plain ? (
+                    <PlainActName act={plain} />
+                  ) : (
+                    <ArtistLink
+                      artist={artist}
+                      className={
+                        restrained ?? 'hover:text-foreground hover:underline'
+                      }
+                    />
+                  )}
                 </span>
               ))}
             </span>

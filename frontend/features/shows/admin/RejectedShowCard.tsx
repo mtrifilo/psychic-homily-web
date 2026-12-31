@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { formatShortDate, formatAdminTime } from '@/lib/utils/formatters'
 import { ApproveShowDialog } from './ApproveShowDialog'
+import { billNameTexts } from '../billView'
 import { showDisplayTitle } from '@/lib/utils/showDisplayTitle'
 
 interface RejectedShowCardProps {
@@ -19,7 +20,7 @@ interface RejectedShowCardProps {
 export const RejectedShowCard = memo(function RejectedShowCard({ show }: RejectedShowCardProps) {
   const [showApproveDialog, setShowApproveDialog] = useState(false)
   const venue = show.venues[0]
-  const artistNames = show.artists.map(a => a.name).join(', ')
+  const artistNames = billNameTexts(show).join(', ')
 
   return (
     <>

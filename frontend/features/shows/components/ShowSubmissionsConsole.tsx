@@ -58,6 +58,8 @@ import { PublishShowDialog } from './PublishShowDialog'
 import { ShowForm } from './ShowForm'
 import { UnpublishShowDialog } from './UnpublishShowDialog'
 import { SHOW_LIST_FEATURE_POLICY } from './showListFeaturePolicy'
+import { billView, wholeBill } from '../billView'
+import { PlainActName, PlainLedBill } from './PlainNames'
 
 const SHOW_SUBMISSIONS_PATH = '/contribute/submissions'
 const SUBMISSIONS_PAGE_SIZE = 50
@@ -86,7 +88,8 @@ function SubmissionShowCard({
   const setSoldOutMutation = useSetShowSoldOut()
   const setCancelledMutation = useSetShowCancelled()
   const venue = show.venues[0]
-  const artists = show.artists
+  const { plainLead, support } = billView(show)
+  const acts = wholeBill(show)
   const canManage = canModerateShow({
     submittedBy: show.submitted_by,
     viewerId: currentUserId,
@@ -190,23 +193,26 @@ function SubmissionShowCard({
               id={headingId}
               className="flex-1 text-lg font-semibold leading-tight tracking-tight"
             >
-              {artists.map((artist, index) => {
+              {plainLead && <PlainLedBill lead={plainLead} support={support} />}
+              {!plainLead && acts.map(({ artist, plain }, index) => {
                 // An act with no page of its own falls back to its Instagram,
                 // through the shared gate rather than a hand-built URL. The
                 // column holds a full URL on every path that writes it today,
                 // so appending it to a base is wrong as well as ungated.
                 const instagramHref = socialLinkHref(
                   'instagram',
-                  artist.socials?.instagram
+                  artist?.socials?.instagram
                 )
                 return (
-                  <span key={artist.id}>
+                  <span key={artist ? artist.id : `plain-${index}`}>
                     {index > 0 && (
                       <span className="font-normal text-muted-foreground/60">
                         &nbsp;•&nbsp;
                       </span>
                     )}
-                    {artist.slug ? (
+                    {plain ? (
+                      <PlainActName act={plain} />
+                    ) : artist.slug ? (
                       <Link
                         href={`/artists/${artist.slug}`}
                         className="underline decoration-border underline-offset-4 transition-colors hover:text-link hover:decoration-primary/50"

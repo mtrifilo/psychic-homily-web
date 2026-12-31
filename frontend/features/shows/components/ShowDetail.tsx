@@ -37,6 +37,7 @@ import { ShowDiscoveryRails } from './ShowDiscoveryRails'
 import { ShowStatusStripe } from './ShowStatusStripe'
 import type { ShowLifecycleState } from '@/lib/utils/showTiming'
 import { showDisplayTitle } from '@/lib/utils/showDisplayTitle'
+import { titleFallbackNames } from '../billView'
 import type { ShowAlsoTonightResponse } from '../showRails'
 import type { VenueShowsResponse } from '@/features/venues/types'
 
@@ -227,7 +228,7 @@ export function ShowDetail({
   }
 
   const artists = show.artists
-  const showTitle = showDisplayTitle(show.title, artists.map(a => a.name))
+  const showTitle = showDisplayTitle(show.title, titleFallbackNames(show))
 
   return (
     <>

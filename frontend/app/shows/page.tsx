@@ -29,8 +29,10 @@ import type {
   ShowCitiesResponse,
   ShowMonthsResponse,
   ShowsCalendarResponse,
+  ShowTextAct,
   UpcomingShowsResponse,
 } from '@/features/shows/types'
+import { showHeadline } from '@/features/shows/billView'
 import { JsonLd } from '@/components/seo/JsonLd'
 import { API_ENDPOINTS } from '@/lib/api'
 import { BUILD_TIME_API_FETCH_TIMEOUT_MS } from '@/lib/build-time-api'
@@ -64,6 +66,7 @@ interface ShowListItem {
   slug?: string
   title: string
   artists: Array<{ name: string; is_headliner?: boolean | null }>
+  text_acts?: ShowTextAct[] | null
   venues: Array<{ name: string }>
 }
 
@@ -177,13 +180,6 @@ const getUpcomingShowsPayload = cache(() =>
 export async function getUpcomingShows(): Promise<ShowListItem[]> {
   const payload = await getUpcomingShowsPayload()
   return (payload?.shows as ShowListItem[] | undefined) ?? []
-}
-
-function getShowName(show: ShowListItem): string {
-  const headliner = show.artists?.find(a => a.is_headliner)?.name
-    || show.artists?.[0]?.name
-    || 'Live Music'
-  return show.title || `${headliner} at ${show.venues?.[0]?.name || 'TBA'}`
 }
 
 /**
@@ -371,7 +367,7 @@ export default async function ShowsPage() {
           description: 'Upcoming live music shows.',
           listItems: showsWithSlugs.map(show => ({
             url: `https://psychichomily.com/shows/${show.slug}`,
-            name: getShowName(show),
+            name: showHeadline(show),
           })),
         })} />
       )}

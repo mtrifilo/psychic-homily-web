@@ -23,6 +23,7 @@ import { hasStatedPrice } from '@/lib/utils/showPrice'
 import { ShowPrice } from '@/components/shared'
 import { ApproveShowDialog } from './ApproveShowDialog'
 import { RejectShowDialog } from './RejectShowDialog'
+import { plainNamesOf, plainNameText } from '../billView'
 import { showDisplayTitle } from '@/lib/utils/showDisplayTitle'
 
 interface PendingShowCardProps {
@@ -44,7 +45,10 @@ export function PendingShowCard({
   const venue = show.venues[0]
   const hasUnverifiedVenue = show.venues.some(v => !v.verified)
   const headliner = show.artists.find(a => a.is_headliner)
-  const openers = show.artists.filter(a => !a.is_headliner)
+  const others = [
+    ...show.artists.filter(a => !a.is_headliner).map(a => a.name),
+    ...plainNamesOf(show).map(plainNameText),
+  ]
 
   return (
     <>
@@ -147,25 +151,27 @@ export function PendingShowCard({
             )}
 
             {/* Artists */}
-            <div className="flex items-start gap-2 text-muted-foreground">
-              <Users className="h-4 w-4 shrink-0 mt-0.5" />
-              <div>
-                {headliner && (
-                  <div className="flex items-center gap-1">
-                    <Music className="h-3 w-3" />
-                    <span className="font-medium text-foreground">
-                      {headliner.name}
-                    </span>
-                    <span className="text-xs">(Headliner)</span>
-                  </div>
-                )}
-                {openers.length > 0 && (
-                  <div className="text-xs mt-1">
-                    With: {openers.map(a => a.name).join(', ')}
-                  </div>
-                )}
+            {(headliner || others.length > 0) && (
+              <div className="flex items-start gap-2 text-muted-foreground">
+                <Users className="h-4 w-4 shrink-0 mt-0.5" />
+                <div>
+                  {headliner && (
+                    <div className="flex items-center gap-1">
+                      <Music className="h-3 w-3" />
+                      <span className="font-medium text-foreground">
+                        {headliner.name}
+                      </span>
+                      <span className="text-xs">(Headliner)</span>
+                    </div>
+                  )}
+                  {others.length > 0 && (
+                    <div className="text-xs mt-1">
+                      With: {others.join(', ')}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Additional Details */}
             {/* hasStatedPrice, not truthiness: a FREE show has price 0, and the

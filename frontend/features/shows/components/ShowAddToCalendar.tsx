@@ -17,6 +17,7 @@ import { API_BASE_URL } from '@/lib/api-base'
 import { visitorActionAttr } from '@/lib/analytics/visitorActions'
 import { useSaveShow, useShowSaveCount } from '../hooks/useSavedShows'
 import type { ShowLifecycleState } from '@/lib/utils/showTiming'
+import { titleFallbackNames } from '../billView'
 import type { ShowResponse } from '../types'
 
 /**
@@ -76,10 +77,7 @@ export function showGoogleCalendarUrl(show: ShowResponse): string {
       )
     : []
 
-  let title = showDisplayTitle(
-    show.title,
-    show.artists.map(a => a.name)
-  )
+  let title = showDisplayTitle(show.title, titleFallbackNames(show))
   if (show.is_cancelled) {
     title = `CANCELLED: ${title}`
   } else if (show.is_sold_out) {

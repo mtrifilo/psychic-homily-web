@@ -30,7 +30,14 @@ import {
 } from './ShowArtistMusic'
 import { SHOW_LIST_FEATURE_POLICY } from './showListFeaturePolicy'
 import { useAuthContext } from '@/lib/context/AuthContext'
-import { canModerateShow, splitBill } from '../utils'
+import { canModerateShow } from '../utils'
+import {
+  billView,
+  plainNameText,
+  type BillAct,
+  type PlainName,
+} from '../billView'
+import { KindNote, PlainActName } from './PlainNames'
 import type { ShowResponse, ArtistResponse } from '../types'
 
 function ArtistLink({ artist, className }: { artist: ArtistResponse; className?: string }) {
@@ -47,7 +54,25 @@ function ArtistLink({ artist, className }: { artist: ArtistResponse; className?:
   return <span className={className}>{artist.name}</span>
 }
 
-function HeadlinerLine({ artists }: { artists: ArtistResponse[] }) {
+function HeadlinerLine({
+  artists,
+  plainLead,
+}: {
+  artists: ArtistResponse[]
+  plainLead: PlainName | null
+}) {
+  if (plainLead) {
+    return (
+      <>
+        {plainLead.name}
+        {/* A phone card is too narrow for both, so there the kind starts the
+            heading's second line. */}
+        {plainLead.kind && <br className="sm:hidden" />}
+        <KindNote kind={plainLead.kind} />
+      </>
+    )
+  }
+
   if (artists.length === 0) {
     return <span className="text-muted-foreground">TBA</span>
   }
@@ -75,19 +100,25 @@ function SetTypeLabel({ setType }: { setType: string }) {
   return null
 }
 
-function SupportLine({ artists }: { artists: ArtistResponse[] }) {
-  if (artists.length === 0) return null
+function SupportLine({ acts }: { acts: BillAct<ArtistResponse>[] }) {
+  if (acts.length === 0) return null
 
   return (
     <div className="text-sm text-muted-foreground mt-0.5">
       <span className="italic">w/</span>{' '}
-      {artists.map((artist, index) => (
-        <span key={artist.id}>
+      {acts.map((act, index) => (
+        <span key={act.artist ? act.artist.id : `plain-${index}`}>
           {index > 0 && (
             <span className="text-muted-foreground/50">, </span>
           )}
-          <ArtistLink artist={artist} className="text-muted-foreground hover:text-link" />
-          <SetTypeLabel setType={artist.set_type} />
+          {act.artist ? (
+            <>
+              <ArtistLink artist={act.artist} className="text-muted-foreground hover:text-link" />
+              <SetTypeLabel setType={act.artist.set_type} />
+            </>
+          ) : (
+            <PlainActName act={act.plain} />
+          )}
         </span>
       ))}
     </div>
@@ -97,10 +128,12 @@ function SupportLine({ artists }: { artists: ArtistResponse[] }) {
 /**
  * Inline support text for compact mode: "w/ Artist1, Artist2"
  */
-function InlineSupportText({ artists }: { artists: ArtistResponse[] }) {
-  if (artists.length === 0) return null
+function InlineSupportText({ acts }: { acts: BillAct<ArtistResponse>[] }) {
+  if (acts.length === 0) return null
 
-  const names = artists.map(a => a.name).join(', ')
+  const names = acts
+    .map(act => (act.artist ? act.artist.name : plainNameText(act.plain)))
+    .join(', ')
   return (
     <span className="text-muted-foreground font-normal">
       {' '}w/ {names}
@@ -145,7 +178,7 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
   const venue = show.venues[0]
   const artists = show.artists
 
-  const { headliners, support } = useMemo(() => splitBill(artists), [artists])
+  const { headliners, plainLead, support } = useMemo(() => billView(show), [show])
 
   // Check if any artist has music to show the expand button
   const hasArtistMusic = showHasArtistMusic(artists)
@@ -185,7 +218,7 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
   if (density === 'compact') {
     const headlinerText = headliners.length > 0
       ? headliners.map(a => a.name).join(' / ')
-      : 'TBA'
+      : (plainLead?.name ?? 'TBA')
 
     return (
       <article
@@ -209,7 +242,8 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
           className="font-medium text-sm truncate flex-1 hover:text-link transition-colors"
         >
           {headlinerText}
-          <InlineSupportText artists={support} />
+          {plainLead && <KindNote kind={plainLead.kind} />}
+          <InlineSupportText acts={support} />
           {(show.is_cancelled || show.is_sold_out) && (
             <ShowStatusBadge show={show} className="ml-1.5 inline-flex gap-1" />
           )}
@@ -283,11 +317,11 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
               {/* Bill hierarchy */}
               <div className="flex-1 min-w-0">
                 <h2 className="font-bold leading-tight tracking-tight truncate text-lg sm:text-xl">
-                  <HeadlinerLine artists={headliners} />
+                  <HeadlinerLine artists={headliners} plainLead={plainLead} />
                   <ShowStatusBadge show={show} className="ml-2 inline-flex gap-1" />
                 </h2>
 
-                <SupportLine artists={support} />
+                <SupportLine acts={support} />
 
                 {/* Venue line */}
                 <div className="text-sm text-muted-foreground mt-1.5">
@@ -483,12 +517,12 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
             {/* Bill hierarchy */}
             <div className="flex-1 min-w-0">
               <h2 className="font-bold leading-tight tracking-tight truncate text-base sm:text-lg">
-                <HeadlinerLine artists={headliners} />
+                <HeadlinerLine artists={headliners} plainLead={plainLead} />
                 {/* Status badges inline with headliner */}
                 <ShowStatusBadge show={show} className="ml-2 inline-flex gap-1" />
               </h2>
 
-              <SupportLine artists={support} />
+              <SupportLine acts={support} />
 
               {/* Venue line */}
               <div className="text-sm text-muted-foreground mt-1">

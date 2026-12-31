@@ -39,7 +39,8 @@ import {
   rowActionControls,
   type ActionsFootprint,
 } from './showListActionsFootprint'
-import { splitBill } from '../utils'
+import { billView, type BillAct } from '../billView'
+import { KindNote, PlainActName } from './PlainNames'
 import type { ArtistResponse, ShowResponse } from '../types'
 
 /**
@@ -190,25 +191,29 @@ function ArtistLink({ artist }: { artist: ArtistResponse }) {
   )
 }
 
-/** `w/ Support, Support`, each act linked. */
+/** `w/ Support, Support`: artists linked, text-only names plain. */
 function SupportText({
-  artists,
+  acts,
   className,
 }: {
-  artists: ArtistResponse[]
+  acts: BillAct<ArtistResponse>[]
   className?: string
 }) {
-  if (artists.length === 0) return null
+  if (acts.length === 0) return null
   return (
     <span
       className={cn('text-muted-foreground', className)}
       data-testid="row-support"
     >
       w/{' '}
-      {artists.map((artist, index) => (
-        <span key={artist.id ?? artist.name}>
+      {acts.map((act, index) => (
+        <span key={act.artist ? (act.artist.id ?? act.artist.name) : `plain-${index}`}>
           {index > 0 ? ', ' : null}
-          <ArtistLink artist={artist} />
+          {act.artist ? (
+            <ArtistLink artist={act.artist} />
+          ) : (
+            <PlainActName act={act.plain} />
+          )}
         </span>
       ))}
     </span>
@@ -257,7 +262,7 @@ export function DayGroupedShowRow({
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
 
   const artists = useMemo(() => show.artists ?? [], [show.artists])
-  const { headliners, support } = useMemo(() => splitBill(artists), [artists])
+  const { headliners, plainLead, support } = useMemo(() => billView(show), [show])
   const hasArtistMusic = useMemo(
     () => showHasArtistMusic(artists),
     [artists]
@@ -346,11 +351,12 @@ export function DayGroupedShowRow({
               >
                 {headliners.length > 0
                   ? headliners.map(artist => artist.name).join(' / ')
-                  : 'TBA'}
+                  : (plainLead?.name ?? 'TBA')}
               </Link>
+              {plainLead && <KindNote kind={plainLead.kind} />}
               {showSupport && !supportOnOwnLine && (
                 <SupportText
-                  artists={support}
+                  acts={support}
                   className="min-w-0 text-[12.5px] lg:text-[13px]"
                 />
               )}
@@ -362,7 +368,7 @@ export function DayGroupedShowRow({
             </span>
             {showSupport && supportOnOwnLine && (
               <SupportText
-                artists={support}
+                acts={support}
                 className="text-[12.5px] lg:text-[13px]"
               />
             )}
