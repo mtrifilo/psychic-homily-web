@@ -118,7 +118,7 @@ func TestLocationFromMBResult(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := locationFromMBResult(tc.result)
+			got, ok := LocationFromMBResult(tc.result)
 			if ok != tc.wantOK {
 				t.Fatalf("ok = %v, want %v", ok, tc.wantOK)
 			}

@@ -418,3 +418,26 @@ func TestConnectSessionsRunWithJITOff(t *testing.T) {
 		})
 	}
 }
+
+func TestConnectReadOnly(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+	td := testutil.SetupTestPostgres(t)
+	t.Cleanup(td.Cleanup)
+	dsn := td.DB.Dialector.(*postgres.Dialector).DSN
+
+	cfg := connectConfig(t, dsn)
+	require.NoError(t, ConnectReadOnly(cfg))
+	require.Equal(t, dsn, cfg.Database.URL, "the caller's config is left as it was")
+	err := DB.Exec(`CREATE TABLE written (id int)`).Error
+	require.ErrorContains(t, err, "read-only transaction")
+	sqlDB, err := DB.DB()
+	require.NoError(t, err)
+	require.NoError(t, sqlDB.Close())
+
+	DB = nil
+	cfg.Database.URL = withDefaultSetting(dsn, "default_transaction_read_only", "off")
+	require.ErrorContains(t, ConnectReadOnly(cfg), "not read-only")
+	require.Nil(t, DB, "a refused session must not leave a handle behind")
+}

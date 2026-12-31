@@ -47,17 +47,16 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/joho/godotenv"
 	"gorm.io/gorm"
 
-	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
 	"psychic-homily-backend/db"
 	"psychic-homily-backend/internal/config"
 	"psychic-homily-backend/internal/services/mbdump"
+	"psychic-homily-backend/internal/services/mbtool"
 )
 
 type options struct{ envFile, dumpDir, outPath string }
@@ -108,7 +107,7 @@ func main() {
 }
 
 func run(ctx context.Context, database *gorm.DB, environment string, opts options, w io.Writer) error {
-	if err := checkOutPath(opts.outPath); err != nil {
+	if err := mbtool.CheckOutPath(opts.outPath); err != nil {
 		return err
 	}
 	dump, err := mbdump.Open(opts.dumpDir)
@@ -116,13 +115,13 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 		return err
 	}
 	r := report{DryRun: true, GeneratedAt: time.Now().UTC(), Limits: limits,
-		Upcoming: "approved, not cancelled, dated at or after the moment of the read"}
+		Upcoming: mbtool.UpcomingRule}
 	r.Download.Directory, r.Download.ExportedAt = opts.dumpDir, dump.ExportedAt.UTC()
-	if r.Database, err = proposals.Target(database, environment); err != nil {
+	if r.Database, err = mbtool.Target(database, environment); err != nil {
 		return err
 	}
-	say(w, "=== MusicBrainz ids for artists with an upcoming show: PROPOSALS (no database writes) ===\n")
-	say(w, "Target: %s\nDownload: %s, exported %s\n\n", r.Database, opts.dumpDir, r.Download.ExportedAt.Format(time.RFC3339))
+	mbtool.Say(w, "=== MusicBrainz ids for artists with an upcoming show: PROPOSALS (no database writes) ===\n")
+	mbtool.Say(w, "Target: %s\nDownload: %s, exported %s\n\n", r.Database, opts.dumpDir, r.Download.ExportedAt.Format(time.RFC3339))
 
 	ours, err := loadSnapshot(database.WithContext(ctx))
 	if err != nil {
@@ -137,10 +136,10 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	r.Counts = count(r.Artists)
 	r.Sample = drawSample(r.Artists, sampleSize)
 	printReport(w, r)
-	if err := writeReport(opts.outPath, r); err != nil {
+	if err := mbtool.WriteReport(opts.outPath, r); err != nil {
 		return fmt.Errorf("writing the report: %w", err)
 	}
-	say(w, "\nReport written to %s. Nothing was written to the database.\n", opts.outPath)
+	mbtool.Say(w, "\nReport written to %s. Nothing was written to the database.\n", opts.outPath)
 	return nil
 }
 
@@ -155,7 +154,7 @@ func query(ours *snapshot) mbdump.NamesakeQuery {
 			peers[mbid] = true
 		}
 	}
-	q.Peers = sortedKeys(peers)
+	q.Peers = mbtool.SortedKeys(peers)
 	return q
 }
 
@@ -165,7 +164,7 @@ func query(ours *snapshot) mbdump.NamesakeQuery {
 // the shell's database would be read under the file's ENVIRONMENT.
 func loadEnv(envFile string) {
 	if envFile != "" {
-		if err := loadNamedEnv(envFile); err != nil {
+		if err := mbtool.LoadNamedEnv(envFile, config.EnvDatabaseURL); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -177,16 +176,4 @@ func loadEnv(envFile string) {
 		}
 	}
 	log.Print("no .env loaded; using the process environment")
-}
-
-func loadNamedEnv(envFile string) error {
-	values, err := godotenv.Read(envFile)
-	if err != nil {
-		// The parser's error quotes the line, which may hold a secret.
-		return fmt.Errorf("env file %s could not be read or parsed", envFile)
-	}
-	if strings.TrimSpace(values[config.EnvDatabaseURL]) == "" {
-		return fmt.Errorf("env file %s sets no %s; it must name the database", envFile, config.EnvDatabaseURL)
-	}
-	return godotenv.Overload(envFile)
 }

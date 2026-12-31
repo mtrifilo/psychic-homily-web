@@ -11,6 +11,7 @@ import (
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
 	"psychic-homily-backend/internal/services/mbdump"
+	"psychic-homily-backend/internal/services/mbtool"
 )
 
 // The report's vocabulary; package proposals says what each means.
@@ -76,7 +77,7 @@ var noLabel = map[string]bool{
 
 // weigh gives what our data says for and against n being artist a.
 func weigh(a *ourArtist, n *mbdump.Namesake, idsInUse map[string]heldID) candidate {
-	c := candidate{MBID: n.MBID, Name: n.Name, Place: describePlaces(n.Places), Disambiguation: n.Disambiguation,
+	c := candidate{MBID: n.MBID, Name: n.Name, Place: mbtool.DescribePlaces(n.Places), Disambiguation: n.Disambiguation,
 		For: []evidence{}, Against: []evidence{}, NotCounted: []evidence{}, Links: []string{}}
 	// support takes the reason why the evidence does not count, or "".
 	support := func(discount, kind, format string, args ...any) {
@@ -100,35 +101,35 @@ func weigh(a *ourArtist, n *mbdump.Namesake, idsInUse map[string]heldID) candida
 
 	// theirs holds MusicBrainz's current links by platform.
 	theirs := map[string][]string{}
-	known := map[account]bool{}
+	known := map[mbtool.Account]bool{}
 	for _, u := range n.URLs {
 		c.Links = append(c.Links, u.URL)
-		if acc, ok := accountOf(u.URL); ok {
+		if acc, ok := mbtool.AccountOf(u.URL); ok {
 			known[acc] = true
-			if !u.Ended && acc.platform != "" {
-				theirs[acc.platform] = append(theirs[acc.platform], u.URL)
+			if !u.Ended && acc.Platform != "" {
+				theirs[acc.Platform] = append(theirs[acc.Platform], u.URL)
 			}
 		}
 	}
 	agrees := map[string]bool{}
 	ours := map[string]string{}
 	for _, link := range a.Links {
-		acc, ok := accountOf(link.URL)
+		acc, ok := mbtool.AccountOf(link.URL)
 		if !ok {
 			continue
 		}
 		if known[acc] {
-			agrees[acc.platform] = true
+			agrees[acc.Platform] = true
 			kind := forLink
-			if acc.platform == "Spotify" || acc.platform == "Bandcamp" {
+			if acc.Platform == "Spotify" || acc.Platform == "Bandcamp" {
 				kind = forStreaming
 			}
 			support(circular(link.FromMusicBrainz, "it was accepted from a MusicBrainz suggestion"), kind, "MusicBrainz has our stored link %s", link.URL)
-		} else if acc.platform != "" {
-			ours[acc.platform] = link.URL
+		} else if acc.Platform != "" {
+			ours[acc.Platform] = link.URL
 		}
 	}
-	for _, platform := range sortedKeys(ours) {
+	for _, platform := range mbtool.SortedKeys(ours) {
 		if len(theirs[platform]) > 0 && !agrees[platform] {
 			contradict(againstLink, "%s differs: we have %s, MusicBrainz has %s", platform, ours[platform], strings.Join(theirs[platform], " and "))
 		}

@@ -64,6 +64,7 @@ import (
 	"psychic-homily-backend/internal/config"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/mbdump"
+	"psychic-homily-backend/internal/services/mbtool"
 )
 
 type options struct {
@@ -267,7 +268,7 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	// The configured logger prints a slow or failed statement whole, with every
 	// artist in it, and to the output, where a slow reader would hold it up.
 	database = database.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard})
-	target, err := proposals.Target(database, environment)
+	target, err := mbtool.Target(database, environment)
 	if err != nil {
 		return err
 	}

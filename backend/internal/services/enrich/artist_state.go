@@ -286,7 +286,7 @@ func mbState(ctx context.Context, mb MBStateResolver, a *catalogm.Artist, stored
 // single area-rels lookup on the city. Returns "" (no error) when no usable US
 // state is found; an error only for a MusicBrainz transport failure.
 func candidateState(ctx context.Context, mb MBStateResolver, c pipeline.MBArtistResult, cityArea *pipeline.MBArea) (string, error) {
-	if loc, ok := locationFromMBResult(c); ok && loc.State != "" {
+	if loc, ok := LocationFromMBResult(c); ok && loc.State != "" {
 		return loc.State, nil
 	}
 	if cityArea.ID == "" {

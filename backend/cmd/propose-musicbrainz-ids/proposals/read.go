@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"psychic-homily-backend/internal/services/mbtool"
 	"psychic-homily-backend/internal/utils"
 )
 
@@ -208,7 +209,7 @@ func (e Entry) validate() error {
 // validate refuses a missing list of evidence, since it would read as nothing
 // against the candidate.
 func (c Candidate) validate() error {
-	if !utils.IsValidMBID(c.MBID) || c.MBID != IDKey(c.MBID) {
+	if !utils.IsValidMBID(c.MBID) || c.MBID != mbtool.IDKey(c.MBID) {
 		return fmt.Errorf("%q is not a MusicBrainz id as the download writes it", c.MBID)
 	}
 	if c.For == nil || c.Against == nil || c.NotCounted == nil {
