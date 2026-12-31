@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -260,12 +259,6 @@ const (
 	// deleteSQL takes the source along, by its foreign key.
 	deleteSQL = `DELETE FROM release_labels rl USING ` + rowsOfPlan + `
 WHERE rl.release_id = v.release_id AND rl.label_id = v.label_id AND rl.catalog_number IS NULL AND ` + mbtool.OnlyMusicBrainzSQL
-
-	// deleteNewsSQL takes the removed labels out of the roundup that was not sent. A
-	// row that was sent stays, or the label would be news a second time when it comes
-	// back; a sent roundup leaves out an album that is off the label.
-	deleteNewsSQL = `DELETE FROM label_release_alert_batch b USING ` + rowsOfPlan + `
-WHERE b.release_id = v.release_id AND b.label_id = v.label_id AND b.dispatched_at IS NULL`
 )
 
 // Write makes exactly the plan's changes, or returns an error for the caller to
@@ -273,11 +266,14 @@ WHERE b.release_id = v.release_id AND b.label_id = v.label_id AND b.dispatched_a
 // note each page to refresh once.
 func (p plan) Write(tx *gorm.DB) error {
 	var statements []string
+	var roundup func() error
 	switch p.Kind {
 	case mbtool.KindSave:
 		statements = []string{insertSQL, insertSourceSQL}
+		roundup = func() error { return catalog.AccrueLabelReleases(tx, linksOf(p.news()), time.Now()) }
 	case mbtool.KindUndo:
 		statements = []string{deleteSQL}
+		roundup = func() error { return catalog.RetractLabelReleases(tx, linksOf(p.Changes)) }
 	default:
 		return fmt.Errorf("no such plan: %q", p.Kind)
 	}
@@ -286,31 +282,23 @@ func (p plan) Write(tx *gorm.DB) error {
 			return fmt.Errorf("writing the album labels: %w", err)
 		}
 	}
-	if p.Kind == mbtool.KindUndo {
-		doc, err := json.Marshal(p.Changes)
-		if err != nil {
-			return err
-		}
-		if err := tx.Exec(deleteNewsSQL, string(doc)).Error; err != nil {
-			return fmt.Errorf("taking the album labels out of the roundup: %w", err)
-		}
-		return nil
-	}
-	if err := catalog.AccrueLabelReleases(tx, p.news(), time.Now()); err != nil {
-		return fmt.Errorf("putting the album labels in the roundup: %w", err)
+	if err := roundup(); err != nil {
+		return fmt.Errorf("changing the roundup of followed labels: %w", err)
 	}
 	return nil
 }
 
-// news are the album labels that a save puts in the roundup of followed labels.
-func (p plan) news() []catalogm.ReleaseLabel {
-	var out []catalogm.ReleaseLabel
-	for _, c := range p.Changes {
-		if c.LabelRoundup {
-			out = append(out, catalogm.ReleaseLabel{ReleaseID: c.ReleaseID, LabelID: c.LabelID})
-		}
+// news are the changes that a save puts in the roundup of followed labels.
+func (p plan) news() []change {
+	return slices.DeleteFunc(slices.Clone(p.Changes), func(c change) bool { return !c.LabelRoundup })
+}
+
+func linksOf(changes []change) []catalogm.ReleaseLabel {
+	links := make([]catalogm.ReleaseLabel, len(changes))
+	for i, c := range changes {
+		links[i] = catalogm.ReleaseLabel{ReleaseID: c.ReleaseID, LabelID: c.LabelID}
 	}
-	return out
+	return links
 }
 
 // checkSaved refuses a record that this command cannot have written. It leaves the

@@ -43,8 +43,8 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan, newFromYear int) error
 	}
 	fmt.Fprintf(out, "Albums from %d or later: %d. None goes in the weekly roundup of followed artists.\n", newFromYear, len(fresh))
 	labelOf := []uint{}
-	for _, l := range p.news() {
-		labelOf = append(labelOf, l.LabelID)
+	for _, c := range p.news() {
+		labelOf = append(labelOf, c.LabelID)
 	}
 	if err := mbtool.PrintLabelReach(out, tx, labelOf); err != nil {
 		return err

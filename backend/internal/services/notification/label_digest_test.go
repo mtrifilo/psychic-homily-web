@@ -134,9 +134,7 @@ func (s *NotificationFilterSuite) record(title string, artist uint, r labelRecor
 	if r.also != 0 {
 		req.Artists = append(req.Artists, contracts.CreateReleaseArtistEntry{ArtistID: r.also, Role: string(r.role)})
 	}
-	created, err := catalog.NewReleaseService(s.db).CreateRelease(&req)
-	s.Require().NoError(err)
-	return created.ID
+	return s.createReleaseFrom(req)
 }
 
 // storedOnLabel puts a release on a label without news, as a label that was saved
@@ -261,13 +259,13 @@ func (s *NotificationFilterSuite) TestLabelSigning_OnceForAnArtistAndLabel() {
 	s.Require().NoError(s.db.Exec("UPDATE notification_log SET alert_bucket = alert_bucket - 7 WHERE entity_type = 'label_digest'").Error)
 	s.putOnLabel(s.record("Next Week", artist, labelRecord{date: releaseDayAgo(60)}), label)
 	s.Equal(1, s.flushLabelDigestsNow())
-	told := map[string]int{}
+	told := map[string]bool{}
 	for _, e := range s.labelDigestEntries(reader) {
 		for _, r := range e.AlertLabels[0].Releases {
-			told[r.Title] = map[bool]int{true: 1, false: 0}[r.Signing]
+			told[r.Title] = r.Signing
 		}
 	}
-	s.Equal(map[string]int{"Told": 1, "Straggler": 0, "Next Week": 0}, told)
+	s.Equal(map[string]bool{"Told": true, "Straggler": false, "Next Week": false}, told)
 }
 
 // Two weeks that wait together are told apart as if each had gone out in time.

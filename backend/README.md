@@ -947,17 +947,16 @@ What accrues is a label being put on an announceable release, once per (label,
 release): through `POST /admin/labels/{label_id}/releases`, which the `ph` CLI
 uses, or by `apply-musicbrainz-albums` and `apply-musicbrainz-labels`, which
 accrue only releases whose exact day is known. The undo of `remove-album-labels`
-never accrues. Accrual does not look at who follows
-the label, so a reader who follows it or turns the roundup on in the middle of a
-week gets that whole week. A release whose date is filled in after its label was
-added is not reported.
+never accrues. Accrual does not look at who follows the label, so a reader who
+follows it or turns the roundup on in the middle of a week gets that whole week. A
+release whose date is filled in after its label was added is not reported.
 
 A record is a **new signing** instead of a release when it is the artist's first
 album or EP on the label, credited to nobody else, and the label has the day on
 which its back catalogue was found complete here. The flush decides this when it
 delivers the week (`decideLabelSignings`), so a day set before the delivery
-counts for the whole week, and one set later changes no delivered row. An admin sets it, and
-an empty string clears it:
+counts for the whole week, and one set later changes no delivered row. An admin
+sets it, and an empty string clears it:
 
 ```bash
 curl -X PUT "$API/labels/<id>" -H "Authorization: Bearer $TOKEN" \

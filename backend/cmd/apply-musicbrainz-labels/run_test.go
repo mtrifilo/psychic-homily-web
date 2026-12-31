@@ -342,10 +342,14 @@ func (s *ApplySuite) roundup() []string {
 	return rows
 }
 
+func (s *ApplySuite) follow(user uint, entity string, id uint) {
+	s.exec(`INSERT INTO user_bookmarks (user_id, entity_type, entity_id, action, created_at, settings) VALUES (?, ?, ?, 'follow', now(), '{}')`, user, entity, id)
+}
+
 // labelReader is somebody who has the label roundup on and follows the label.
 func (s *ApplySuite) labelReader(label uint) uint {
 	reader, on := s.user(fmt.Sprintf("reader-%d@example.com", label)), true
-	s.exec(`INSERT INTO user_bookmarks (user_id, entity_type, entity_id, action, created_at, settings) VALUES (?, 'label', ?, 'follow', now(), '{}')`, reader, label)
+	s.follow(reader, "label", label)
 	s.Require().NoError(user.NewUserService(s.db).SetAccountAlertDefaults(reader, authm.AccountAlertDefaultsUpdate{LabelRoundup: &on}))
 	return reader
 }
@@ -475,21 +479,18 @@ func (s *ApplySuite) TestUndoTakesTheNewsAlong() {
 func (s *ApplySuite) TestWhoIsToldOfANewLabel() {
 	sun, moon := s.artist("Sun"), s.artist("Moon")
 	warp, other := s.label("Warp"), s.label("Other")
-	reader := s.user("reader@example.com")
+	reader := s.labelReader(warp)
 	album, onRoster := s.album("New", sun), s.album("Of Moon", moon)
+	// After the album, which is then no news to a follower of the artist.
+	s.follow(reader, "artist", sun)
 	s.exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", moon, warp)
-	for entity, id := range map[string]uint{"artist": sun, "label": warp} {
-		s.exec(`INSERT INTO user_bookmarks (user_id, entity_type, entity_id, action, created_at, settings) VALUES (?, ?, ?, 'follow', now(), '{}')`, reader, entity, id)
-	}
 	for _, id := range []uint{warp, other} {
 		s.exec("INSERT INTO notification_filters (user_id, name, label_ids) VALUES (?, ?, ARRAY[?]::bigint[])", reader, fmt.Sprintf("label %d", id), id)
 	}
 	s.propose(album, warp).Year = testutil.Ptr(2026)
 	s.propose(onRoster, warp)
-	on := true
-	s.Require().NoError(user.NewUserService(s.db).SetAccountAlertDefaults(reader, authm.AccountAlertDefaultsUpdate{LabelRoundup: &on}))
 	bystander := s.user("bystander@example.com")
-	s.exec(`INSERT INTO user_bookmarks (user_id, entity_type, entity_id, action, created_at, settings) VALUES (?, 'label', ?, 'follow', now(), '{}')`, bystander, warp)
+	s.follow(bystander, "label", warp)
 	told := func() (n int64) {
 		svc := notification.NewNotificationFilterService(s.db, nil, "test-secret", "http://localhost:3000", "http://localhost:8080")
 		svc.FlushArtistReleaseDigests(context.Background(), 50, 0, 0)

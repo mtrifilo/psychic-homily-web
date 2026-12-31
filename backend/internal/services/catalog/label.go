@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -442,32 +443,30 @@ func (s *LabelService) UpdateLabel(labelID uint, req *contracts.UpdateLabelReque
 		updates["website"] = utils.NilIfEmpty(*req.Website)
 	}
 
-	err = s.db.Transaction(func(tx *gorm.DB) error {
-		if len(updates) > 0 {
-			if err := tx.Model(&catalogm.Label{}).Where("id = ?", labelID).Updates(updates).Error; err != nil {
-				return err
-			}
+	if len(updates) > 0 {
+		updates["updated_at"] = time.Now()
+	}
+	checkedOn := formatOptionalDateString(label.BackCatalogueCheckedOn)
+	if req.BackCatalogueCheckedOn != nil {
+		// It moves no updated_at, which is the sitemap's date of the label's page: the
+		// page does not show it.
+		checkedOn = utils.NilIfEmpty(*req.BackCatalogueCheckedOn)
+		updates["back_catalogue_checked_on"] = checkedOn
+	}
+
+	if len(updates) > 0 {
+		// By table, because a model's update would set updated_at every time.
+		err = s.db.Table("labels").Where("id = ?", labelID).Updates(updates).Error
+		if err != nil {
+			return nil, fmt.Errorf("failed to update label: %w", err)
 		}
-		if req.BackCatalogueCheckedOn == nil {
-			return nil
-		}
-		// By table, not model, so that updated_at stays: it is the sitemap's date of
-		// the label's page, and the page does not show this.
-		return tx.Table("labels").Where("id = ?", labelID).
-			Update("back_catalogue_checked_on", utils.NilIfEmpty(*req.BackCatalogueCheckedOn)).Error
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to update label: %w", err)
 	}
 
 	updated, err := s.GetLabel(labelID)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.db.Raw("SELECT to_char(back_catalogue_checked_on, 'YYYY-MM-DD') FROM labels WHERE id = ?", labelID).
-		Scan(&updated.BackCatalogueCheckedOn).Error; err != nil {
-		return nil, fmt.Errorf("failed to read the label's back catalogue date: %w", err)
-	}
+	updated.BackCatalogueCheckedOn = checkedOn
 	return updated, nil
 }
 

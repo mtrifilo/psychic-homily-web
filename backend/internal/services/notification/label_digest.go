@@ -153,47 +153,40 @@ func (s *NotificationFilterService) loadLabelDigestWeek(week string) ([]weeklyBa
 // Dates are compared as text, since a stored year can be one that no date has.
 func (s *NotificationFilterService) decideLabelSignings(week string) error {
 	err := s.db.Exec(`
-		WITH decided AS (
-			SELECT b.label_id, b.release_id, EXISTS (
-				SELECT 1
-				FROM labels l
-				JOIN releases r ON r.id = b.release_id
-				JOIN artist_releases mine ON mine.release_id = r.id AND mine.role = @main
-				CROSS JOIN LATERAL (SELECT
-					COALESCE(to_char(r.release_date, 'YYYY-MM-DD'), lpad(r.release_year::text, 4, '0') || '-01-01') AS earliest,
-					COALESCE(to_char(r.release_date, 'YYYY-MM-DD'), lpad(r.release_year::text, 4, '0') || '-12-31') AS latest) d
-				WHERE l.id = b.label_id
-				  AND l.back_catalogue_checked_on IS NOT NULL
-				  AND r.release_type IN @firsts
-				  AND NOT EXISTS (SELECT 1 FROM artist_releases a
-				                  WHERE a.release_id = r.id AND a.artist_id <> mine.artist_id)
-				  AND NOT EXISTS (
-					SELECT 1
-					FROM artist_releases theirs
-					JOIN release_labels rl ON rl.release_id = theirs.release_id AND rl.label_id = b.label_id
-					JOIN releases other ON other.id = theirs.release_id
-					LEFT JOIN label_release_alert_batch news ON news.label_id = b.label_id AND news.release_id = other.id
-					CROSS JOIN LATERAL (SELECT
-						COALESCE(to_char(other.release_date, 'YYYY-MM-DD'), lpad(other.release_year::text, 4, '0') || '-01-01') AS earliest) o
-					WHERE theirs.artist_id = mine.artist_id
-					  AND theirs.role = @main
-					  AND other.id <> r.id
-					  AND other.release_type <> @single
-					  AND CASE
-						WHEN news.release_id IS NULL THEN o.earliest IS NULL OR o.earliest <= d.latest
-						WHEN news.dispatched_at IS NOT NULL OR news.alert_week < b.alert_week THEN TRUE
-						WHEN news.alert_week > b.alert_week THEN FALSE
-						ELSE o.earliest IS NULL OR (o.earliest, other.id) < (d.earliest, r.id)
-					  END)
-			) AS signing
-			FROM label_release_alert_batch b
-			WHERE b.alert_week = CAST(@week AS date) AND b.dispatched_at IS NULL
-		)
 		UPDATE label_release_alert_batch b
-		SET signing = decided.signing
-		FROM decided
-		WHERE b.label_id = decided.label_id AND b.release_id = decided.release_id
-		  AND b.dispatched_at IS NULL AND b.signing <> decided.signing
+		SET signing = EXISTS (
+			SELECT 1
+			FROM labels l
+			JOIN releases r ON r.id = b.release_id
+			JOIN artist_releases mine ON mine.release_id = r.id AND mine.role = @main
+			CROSS JOIN LATERAL (SELECT
+				COALESCE(to_char(r.release_date, 'YYYY-MM-DD'), lpad(r.release_year::text, 4, '0') || '-01-01') AS earliest,
+				COALESCE(to_char(r.release_date, 'YYYY-MM-DD'), lpad(r.release_year::text, 4, '0') || '-12-31') AS latest) d
+			WHERE l.id = b.label_id
+			  AND l.back_catalogue_checked_on IS NOT NULL
+			  AND r.release_type IN @firsts
+			  AND NOT EXISTS (SELECT 1 FROM artist_releases a
+			                  WHERE a.release_id = r.id AND a.artist_id <> mine.artist_id)
+			  AND NOT EXISTS (
+				SELECT 1
+				FROM artist_releases theirs
+				JOIN release_labels rl ON rl.release_id = theirs.release_id AND rl.label_id = b.label_id
+				JOIN releases other ON other.id = theirs.release_id
+				LEFT JOIN label_release_alert_batch news ON news.label_id = b.label_id AND news.release_id = other.id
+				CROSS JOIN LATERAL (SELECT
+					COALESCE(to_char(other.release_date, 'YYYY-MM-DD'), lpad(other.release_year::text, 4, '0') || '-01-01') AS earliest) o
+				WHERE theirs.artist_id = mine.artist_id
+				  AND theirs.role = @main
+				  AND other.id <> r.id
+				  AND other.release_type <> @single
+				  AND CASE
+					WHEN news.release_id IS NULL THEN o.earliest IS NULL OR o.earliest <= d.latest
+					WHEN news.dispatched_at IS NOT NULL OR news.alert_week < b.alert_week THEN TRUE
+					WHEN news.alert_week > b.alert_week THEN FALSE
+					ELSE o.earliest IS NULL OR (o.earliest, other.id) < (d.earliest, r.id)
+				  END)
+		)
+		WHERE b.alert_week = CAST(@week AS date) AND b.dispatched_at IS NULL
 	`, map[string]any{
 		"week":   week,
 		"main":   catalogm.ArtistReleaseRoleMain,

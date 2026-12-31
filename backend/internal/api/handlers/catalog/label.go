@@ -333,7 +333,7 @@ func (h *LabelHandler) UpdateLabelHandler(ctx context.Context, req *UpdateLabelR
 	}
 	if day := req.Body.BackCatalogueCheckedOn; day != nil && *day != "" {
 		// Canonical days order the same as the text that names them.
-		if _, err := time.Parse(time.DateOnly, *day); err != nil || *day > time.Now().UTC().Format(time.DateOnly) {
+		if _, err := shared.ParseDate(*day); err != nil || *day > time.Now().UTC().Format(time.DateOnly) {
 			return nil, huma.Error422UnprocessableEntity("back_catalogue_checked_on must be a day as YYYY-MM-DD, not in the future, or empty")
 		}
 	}
