@@ -112,7 +112,7 @@ func loadArtists(tx *gorm.DB) (artists, error) {
 		}
 		for _, link := range mbtool.LinkColumns(catalogm.Social{Website: a.all["website"], Bandcamp: a.all["bandcamp"], Spotify: a.all["spotify"], Instagram: a.all["instagram"],
 			Facebook: a.all["facebook"], Twitter: a.all["twitter"], YouTube: a.all["youtube"], SoundCloud: a.all["soundcloud"]}) {
-			if page, ok := fills.PageAccount(link.URL); ok {
+			if page, ok := pageOf(link.URL); ok {
 				out.holdingPage[page] = append(out.holdingPage[page], a)
 			}
 		}
@@ -126,7 +126,7 @@ func (a artists) othersHolding(link *string, artistID uint) []uint {
 	if link == nil {
 		return nil
 	}
-	page, ok := fills.PageAccount(*link)
+	page, ok := pageOf(*link)
 	if !ok {
 		return nil
 	}
@@ -425,7 +425,7 @@ var traceMeaning = map[string]string{
 	"comment_subscriptions": "comments followed", "comment_last_read": "comments read", "entity_tags": "tagged", "tag_votes": "tag voted on",
 	"entity_reports": "reported", "revisions": "edited", "pending_entity_edits": "edit suggested", "entity_edit_audit_logs": "edit decided",
 	"audit_logs": "in the admin log", "requests": "in a request", "entity_requests": "made from a request",
-	"entity_former_slugs": "had another address", "notification_log": "in a notification",
+	"entity_former_slugs": "had another address", "notification_log": "in a notification", "source_configs": "read from a source of its own",
 	"release_label_assertions": "label set by a person", "radio_plays": "linked to a play by an admin", "releases": "added by a person",
 }
 

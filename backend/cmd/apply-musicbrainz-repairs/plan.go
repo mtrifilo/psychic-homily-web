@@ -342,12 +342,12 @@ func (s stored) wrongPlayer(e entry, c change, artist *storedArtist) string {
 	if !listed || pair[0] == nil || !equal(page, pair[1]) {
 		return ""
 	}
-	theirs, ok := fills.PageAccount(*pair[0])
-	if on, known := fills.PageAccount(player); !ok || !known || on != theirs {
+	theirs, ok := pageOf(*pair[0])
+	if on, known := pageOf(player); !ok || !known || on != theirs {
 		return ""
 	}
 	if page != nil {
-		if ours, known := fills.PageAccount(*page); known && ours == theirs {
+		if ours, known := pageOf(*page); known && ours == theirs {
 			return ""
 		}
 	}

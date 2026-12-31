@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -108,10 +109,14 @@ func (e *entry) check(artists map[uint]bool, releases map[uint]uint, newLinks ma
 		if pair[1] == nil {
 			continue
 		}
-		if err := fills.CheckPageLink(field, *pair[1]); err != nil {
+		check := fills.CheckPageLink
+		if field == "facebook" && numberedProfile.MatchString(*pair[1]) {
+			check = fills.CheckLink
+		}
+		if err := check(field, *pair[1]); err != nil {
 			return err
 		}
-		page, _ := fills.PageAccount(*pair[1])
+		page, _ := pageOf(*pair[1])
 		if other, twice := newLinks[page]; twice && other != e.ArtistID {
 			return fmt.Errorf("%s: artist %d would get the same link", field, other)
 		}
@@ -148,3 +153,16 @@ func checkPair(before, after *string) error {
 
 // equal compares two values, where nil is NULL.
 func equal(a, b *string) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+
+// numberedProfile is the address of a Facebook page without a name. A person who
+// reviewed the plan has opened it; the reports, which nobody opens link by link,
+// refuse every address with a query.
+var numberedProfile = regexp.MustCompile(`^https://www\.facebook\.com/profile\.php\?id=([0-9]+)$`)
+
+// pageOf is fills.PageAccount that knows a numbered Facebook page too.
+func pageOf(link string) (mbtool.Account, bool) {
+	if m := numberedProfile.FindStringSubmatch(strings.TrimSpace(link)); m != nil {
+		return mbtool.Account{Platform: "Facebook", ID: "profile.php?id=" + m[1]}, true
+	}
+	return fills.PageAccount(link)
+}
