@@ -122,7 +122,7 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
   'pages/density-toolbar-phone.spec.ts': [
     'frontend/components/shared/DensityToggle.tsx',
     'frontend/features/tags/components/TagFacetSheet.tsx',
-    'frontend/features/{artists/components/Artist,festivals/components/Festival,labels/components/Label,releases/components/Release,shows/components/Show}List.tsx',
+    'frontend/features/{artists/components/Artist,festivals/components/Festival,releases/components/Release,shows/components/Show}List.tsx',
     'frontend/features/collections/components/CollectionItemsList.tsx',
   ],
   'pages/follow-and-save.spec.ts': [
@@ -146,6 +146,16 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
     'frontend/app/labels/**',
     'frontend/features/labels/**',
     'frontend/components/shared/MusicEmbed.tsx',
+    `${API}/catalog/label*.go`,
+    `${SERVICES}/catalog/label*.go`,
+  ],
+  'pages/labels-list.spec.ts': [
+    'frontend/app/labels/page.tsx',
+    'frontend/features/labels/{api,labelList,listFirstScreen}.ts',
+    'frontend/features/labels/components/Label{List,ListTable,Search}.tsx',
+    'frontend/features/labels/hooks/useLabels.ts',
+    'frontend/components/shared/stackedTable.ts',
+    'frontend/features/shows/hooks/useHomeShowCitySelection.ts',
     `${API}/catalog/label*.go`,
     `${SERVICES}/catalog/label*.go`,
   ],

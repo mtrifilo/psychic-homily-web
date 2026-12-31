@@ -1,5 +1,6 @@
 'use client'
 
+import { useCallback, useEffect, useRef } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '@/lib/api'
 import { createInvalidateQueries } from '@/lib/queryClient'
@@ -98,15 +99,45 @@ export interface ShowUpdateResponse extends ShowResponse {
   orphaned_artists?: OrphanedArtist[]
 }
 
+/** Refetches what a show update can change: shows, artists and venues. */
+export function useRefreshAfterShowUpdate() {
+  const queryClient = useQueryClient()
+  return useCallback(() => {
+    const invalidateQueries = createInvalidateQueries(queryClient)
+    invalidateQueries.shows()
+    invalidateQueries.artists()
+    invalidateQueries.venues()
+  }, [queryClient])
+}
+
 /**
  * Hook for updating an existing show
  * Requires authentication (JWT cookie handled by API proxy)
+ *
+ * An update that leaves artists without shows does not refetch: the caller asks
+ * about them first and then calls {@link useRefreshAfterShowUpdate}. A refetch
+ * can move the edited row to another day or off the page, and the question
+ * would go with it. A caller that unmounted or was hidden during the save can
+ * no longer ask, since its `mutate` callbacks do not run, so then it refetches.
  */
 export function useShowUpdate() {
-  const queryClient = useQueryClient()
-  const invalidateQueries = createInvalidateQueries(queryClient)
+  const refresh = useRefreshAfterShowUpdate()
+  // Set by a save and never by a mount: a caller that is hidden and shown again
+  // stays detached from the save it had in flight.
+  const callerCanAsk = useRef(false)
+  useEffect(
+    () => () => {
+      callerCanAsk.current = false
+    },
+    []
+  )
 
   return useMutation({
+    // Not in mutationFn: a save made offline runs that only once the connection
+    // is back, when the caller may be gone.
+    onMutate: () => {
+      callerCanAsk.current = true
+    },
     mutationFn: async ({
       showId,
       updates,
@@ -137,11 +168,7 @@ export function useShowUpdate() {
         (data as ShowUpdateResponse).request_id
       )
 
-      // Invalidate show queries to refetch with updated data
-      invalidateQueries.shows()
-      // Also invalidate artists and venues in case they were modified
-      invalidateQueries.artists()
-      invalidateQueries.venues()
+      if (!data.orphaned_artists?.length || !callerCanAsk.current) refresh()
     },
     onError: (error, variables) => {
       const showError = ShowError.fromUnknown(error, variables.showId)

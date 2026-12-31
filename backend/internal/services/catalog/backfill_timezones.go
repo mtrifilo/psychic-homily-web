@@ -23,9 +23,9 @@ import (
 //     reports zero changes.
 //
 //  2. Re-anchor show event_date instants that were stored under a WRONG assumed
-//     timezone. The CLI ingest (cli/src/commands/submit-show.ts normalizeDate)
-//     and the web ShowForm stamp a date-only show at 20:00 in a guessed zone
-//     (the state map, defaulting empty/non-US states to America/Phoenix), so
+//     timezone. Rows of the CLI ingest from before it looked zones up, and the web
+//     ShowForm's, are date-only shows at 20:00 in a guessed zone (the state
+//     map, defaulting empty/non-US states to America/Phoenix), so
 //     e.g. a Berlin show landed at 20:00 Phoenix → 03:00Z and now renders at
 //     05:00 in Berlin instead of 20:00. Re-anchoring recovers the intended
 //     20:00 wall-time and re-stamps it in the venue's real geocoded zone.

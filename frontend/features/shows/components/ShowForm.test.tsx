@@ -47,6 +47,8 @@ const mockShowUpdate = {
   reset: vi.fn(),
 }
 
+const mockRefreshAfterUpdate = vi.fn()
+
 interface MockVenue {
   id: number
   slug: string
@@ -75,6 +77,7 @@ vi.mock('../hooks/useShowSubmit', () => ({
 
 vi.mock('../hooks/useShowUpdate', () => ({
   useShowUpdate: () => mockShowUpdate,
+  useRefreshAfterShowUpdate: () => mockRefreshAfterUpdate,
 }))
 
 // Return at least one search result so ArtistInput's dropdown can transition
@@ -2466,6 +2469,33 @@ describe('ShowForm: name-only acts and party nights', () => {
     expect(mockShowSubmit.mutate).not.toHaveBeenCalled()
   })
 
+  it('refuses a name-only name that is on the bill twice, on the later row', async () => {
+    const TWICE = 'This name is on the bill twice.'
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.type(nameInput(), 'DJ Bemo Rouge')
+    await user.click(box(NAME_ONLY)!)
+    await user.click(screen.getByRole('button', { name: /add another artist/i }))
+    await user.type(nameInput(1), ' dj bemo ROUGE ')
+    await user.click(screen.getAllByRole('checkbox', { name: NAME_ONLY })[1])
+    await setTitle(user, 'Emo Night')
+    await fillVenueAndDate(user)
+    await user.click(screen.getByRole('button', { name: /submit show/i }))
+
+    expect(await screen.findAllByText(TWICE)).toHaveLength(1)
+    expect(nameInput(1)).toBeInvalid()
+    expect(nameInput(0)).toBeValid()
+    expect(mockShowSubmit.mutate).not.toHaveBeenCalled()
+
+    // Answered on the other row.
+    await user.type(nameInput(0), ' II')
+    expect(screen.queryByText(TWICE)).toBeNull()
+    expect((await submitted(user)).text_acts).toEqual([
+      { name: 'DJ Bemo Rouge II' },
+      { name: 'dj bemo ROUGE' },
+    ])
+  })
+
   it('sends no new key for an ordinary show', async () => {
     const user = userEvent.setup()
     renderWithProviders(<ShowForm mode="create" />)
@@ -2518,5 +2548,55 @@ describe('ShowForm: name-only acts and party nights', () => {
     expect(updates).not.toHaveProperty('text_acts')
     expect(updates).not.toHaveProperty('night_kind')
     expect(updates).not.toHaveProperty('is_party_night')
+  })
+})
+
+describe('ShowForm: an edit that leaves an artist without shows', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resetMockState()
+  })
+
+  async function saveLeavingAnOrphan() {
+    mockShowUpdate.mutate.mockImplementation((_vars, opts) => {
+      opts?.onSuccess?.({
+        id: 42,
+        orphaned_artists: [{ id: 12, name: 'Left Behind', slug: 'left-behind' }],
+      })
+    })
+    const onSuccess = vi.fn()
+    const user = userEvent.setup()
+    const { unmount } = renderWithProviders(
+      <ShowForm mode="edit" initialData={makeShow()} onSuccess={onSuccess} />
+    )
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Orphaned Artists Found',
+    })
+    expect(dialog).toHaveTextContent('Left Behind')
+    expect(onSuccess).not.toHaveBeenCalled()
+    expect(mockRefreshAfterUpdate).not.toHaveBeenCalled()
+    return { user, onSuccess, unmount }
+  }
+
+  it('asks about the artist, and finishes once the answer is to keep it', async () => {
+    const { user, onSuccess } = await saveLeavingAnOrphan()
+    await user.click(screen.getByRole('button', { name: 'Keep All' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(onSuccess).toHaveBeenCalledTimes(1)
+    expect(mockRefreshAfterUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('refetches when the form goes away with the question open', async () => {
+    const { unmount } = await saveLeavingAnOrphan()
+    unmount()
+    expect(mockRefreshAfterUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('finishes when the dialog is dismissed', async () => {
+    const { user, onSuccess } = await saveLeavingAnOrphan()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(onSuccess).toHaveBeenCalledTimes(1)
   })
 })

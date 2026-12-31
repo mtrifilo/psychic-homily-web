@@ -4854,6 +4854,7 @@ func (m *MockVenueMergeService) MergeVenues(canonicalID uint, mergeFromID uint, 
 
 type MockVenueService struct {
 	CreateVenueFn              func(*contracts.CreateVenueRequest, bool) (*contracts.VenueDetailResponse, error)
+	TimezoneForPlaceFn         func(string, string, string) *string
 	GetVenueFn                 func(uint) (*contracts.VenueDetailResponse, error)
 	GetVenueBySlugFn           func(string) (*contracts.VenueDetailResponse, error)
 	GetVenueDetailFn           func(string) (*contracts.VenueDetailResponse, error)
@@ -4882,6 +4883,12 @@ func (m *MockVenueService) CreateVenue(req *contracts.CreateVenueRequest, isAdmi
 		return m.CreateVenueFn(req, isAdmin)
 	}
 	return nil, nil
+}
+func (m *MockVenueService) TimezoneForPlace(city string, state string, country string) *string {
+	if m.TimezoneForPlaceFn != nil {
+		return m.TimezoneForPlaceFn(city, state, country)
+	}
+	return nil
 }
 func (m *MockVenueService) GetVenue(venueID uint) (*contracts.VenueDetailResponse, error) {
 	if m.GetVenueFn != nil {

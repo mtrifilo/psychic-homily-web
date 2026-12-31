@@ -3009,6 +3009,10 @@ type ShowFullServiceInterface interface {
 // VenueServiceInterface defines the contract for venue operations.
 type VenueServiceInterface interface {
 	CreateVenue(req *CreateVenueRequest, isAdmin bool) (*VenueDetailResponse, error)
+	// TimezoneForPlace returns the IANA zone a venue stored at this place would
+	// get, nil when it would get none. It writes nothing. country may be empty,
+	// which is how a venue created by a show is placed.
+	TimezoneForPlace(city, state, country string) *string
 	// GetVenue / GetVenueBySlug are the CHEAP identity lookups — no provenance
 	// stamp. Internal callers lean on them to snapshot a row before an edit or
 	// to resolve a slug for an unrelated sub-resource, and none of them render

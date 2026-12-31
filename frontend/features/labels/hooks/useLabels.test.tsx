@@ -12,12 +12,14 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/features/labels/api', () => ({
   labelEndpoints: {
     LIST: '/labels',
+    NEAR_COUNTS: (ids: number[], cities: string) => `/labels/near?ids=${ids}&cities=${cities}`,
     GET: (idOrSlug: string | number) => `/labels/${idOrSlug}`,
     ARTISTS: (idOrSlug: string | number) => `/labels/${idOrSlug}/artists`,
     RELEASES: (idOrSlug: string | number) => `/labels/${idOrSlug}/releases`,
   },
   labelQueryKeys: {
     list: (filters?: Record<string, unknown>) => ['labels', 'list', filters],
+    nearCounts: (ids: number[], cities: string) => ['labels', 'near-counts', ids, cities],
     detail: (id: string | number) => ['labels', 'detail', String(id)],
     roster: (id: string | number) => ['labels', 'roster', String(id)],
     catalog: (id: string | number) => ['labels', 'catalog', String(id)],
@@ -33,7 +35,14 @@ vi.mock('@/features/artists/api', () => ({
   },
 }))
 
-import { useLabels, useLabel, useArtistLabels, useLabelRoster, useLabelCatalog } from './useLabels'
+import {
+  useLabels,
+  useLabel,
+  useArtistLabels,
+  useLabelNearCounts,
+  useLabelRoster,
+  useLabelCatalog,
+} from './useLabels'
 
 
 describe('useLabels', () => {
@@ -73,6 +82,21 @@ describe('useLabels', () => {
     expect(mockApiRequest).toHaveBeenCalledWith('/labels?limit=50&offset=100', { method: 'GET' })
   })
 
+  it('asks for the order and the upcoming figures', async () => {
+    mockApiRequest.mockResolvedValueOnce({ labels: [], count: 0, total: 0 })
+
+    const { result } = renderHook(
+      () => useLabels({ sort: 'upcoming', includeUpcoming: true, limit: 50, offset: 0 }),
+      { wrapper: createWrapper() }
+    )
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    expect(mockApiRequest).toHaveBeenCalledWith(
+      '/labels?sort=upcoming&include_upcoming=true&limit=50',
+      { method: 'GET' }
+    )
+  })
+
   it('includes city and state in query params', async () => {
     mockApiRequest.mockResolvedValueOnce({ labels: [], count: 0 })
 
@@ -84,6 +108,33 @@ describe('useLabels', () => {
     const calledUrl = mockApiRequest.mock.calls[0][0] as string
     expect(calledUrl).toContain('city=Phoenix')
     expect(calledUrl).toContain('state=AZ')
+  })
+})
+
+describe('useLabelNearCounts', () => {
+  beforeEach(() => {
+    mockApiRequest.mockReset()
+  })
+
+  it('reads the labels by id, whatever order they are shown in', async () => {
+    mockApiRequest.mockResolvedValueOnce({ counts: [] })
+
+    const { result } = renderHook(
+      () => useLabelNearCounts({ labelIds: [7, 30, 3], cities: 'Chicago,IL' }),
+      { wrapper: createWrapper() }
+    )
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    expect(mockApiRequest).toHaveBeenCalledWith('/labels/near?ids=3,7,30&cities=Chicago,IL')
+  })
+
+  it.each([
+    [[1], ''],
+    [[], 'Chicago,IL'],
+  ])('reads nothing for labels %j in "%s"', (labelIds, cities) => {
+    renderHook(() => useLabelNearCounts({ labelIds, cities }), { wrapper: createWrapper() })
+
+    expect(mockApiRequest).not.toHaveBeenCalled()
   })
 })
 

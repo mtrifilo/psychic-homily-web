@@ -233,6 +233,7 @@ A dry run refuses these for artists, venues and shows, as the API would: text ov
 {"event_date": "2026-04-15", "city": "Required", "state": "Required", "title": "Optional", "price": 25.00, "doors_at": "7:30PM", "music_at": "8:30PM", "ticket_url": "https://dice.fm/...", "artists": [{"name": "Artist", "is_headliner": true}], "venues": [{"name": "Venue", "city": "City", "state": "ST"}]}
 ```
 - `event_date` accepts `YYYY-MM-DD`, anchored at 20:00 in the venue's timezone unless `music_at` states a time, which anchors it instead
+- The venue's timezone is its stored one, else the one of its US state code (only when its country is the US or not stated), else the one the API looks up for its city. For a venue item of the same file, the lookup comes before the state code, since the venue is stored first. An answer for a namesake in another country (`Perth`, `Scotland` without a country finds the Australian one) counts as none. When none is found the show is left out as an error, its venue is not created by it, and the other items go on. The dry run prints the timezone and where it comes from, or that the show is left out. An `event_date` that states its own offset needs no timezone
 - `doors_at` / `music_at` are the venue-LOCAL wall clock the source printed (`"7:30PM"`, `"19:00"`), not instants. They are stored only when the source states a readable music time, only when a timezone is known for the venue, and never as a pair whose music time precedes its doors. The dry run names every stated time it is not storing
 - Artists and venues are resolved by name search — existing entities use their ID, new ones are created automatically. A venue must also be in the same place: see [Venue matching](#venue-matching)
 - A show needs an artist or a `title`; `artists` may be `[]` when it has a title
@@ -354,7 +355,7 @@ The `/ingest` skill automates the full screenshot-to-knowledge-graph flow. When 
 
 4. **Don't normalize artist names** — use the exact spelling from the source material. The duplicate detection handles case-insensitive matching.
 
-5. **Event dates are just YYYY-MM-DD** — the CLI normalizes to ISO 8601 automatically. Don't add timezone info.
+5. **Event dates are just YYYY-MM-DD** — the CLI normalizes to ISO 8601 automatically. Add a UTC offset only when the source prints one.
 
 6. **Use batch for multi-entity imports** — don't run 20 separate `ph submit` commands. Write a batch JSON file and use `ph batch`. The dependency ordering (labels → artists → releases → venues → festivals → shows) is handled automatically.
 

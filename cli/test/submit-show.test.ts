@@ -5,7 +5,7 @@ import {
   resolveVenues,
   buildShowPayload,
   planShowTimes,
-  venueZone,
+  firstVenuePlace,
   describeShowTimeRefusal,
   timesToBackfill,
   backfillShowTimes,
@@ -354,10 +354,7 @@ describe("buildShowPayload", () => {
     expect(buildShowPayload(plan).event_date).toBe("2026-10-23T19:00:00Z");
   });
 
-  test("falls back to the state map when the venue has no timezone", () => {
-    // Unchanged behaviour for a venue this run is about to create. Wrong for a
-    // non-US room, but it is the only information the writer has, and the
-    // backfill CLI re-anchors the row once the venue is geocoded.
+  test("leaves a date unread, for the API to refuse, when no zone is known", () => {
     const plan: ShowPlan = {
       input: {
         event_date: "2026-10-23",
@@ -372,7 +369,7 @@ describe("buildShowPayload", () => {
       errors: [],
     };
 
-    expect(buildShowPayload(plan).event_date).toBe("2026-10-24T03:00:00Z");
+    expect(buildShowPayload(plan).event_date).toBe("2026-10-23");
   });
 
   test("builds payload with new artist name", () => {
@@ -1382,9 +1379,9 @@ describe("normalizeDate", () => {
     expect(normalizeDate("2026-04-15T20:00:00-07:00", "AZ")).toBe("2026-04-15T20:00:00-07:00");
   });
 
-  test("defaults to Phoenix timezone when no state provided", () => {
-    // Same as AZ
-    expect(normalizeDate("2026-04-15")).toBe("2026-04-16T03:00:00Z");
+  test("no state and no timezone: returned as-is, not read in a default zone", () => {
+    expect(normalizeDate("2026-04-15")).toBe("2026-04-15");
+    expect(normalizeDate("2026-04-15T19:30")).toBe("2026-04-15T19:30");
   });
 
   test("California winter (PST, UTC-8): 8pm = 4am UTC next day", () => {
@@ -1395,10 +1392,8 @@ describe("normalizeDate", () => {
   // -- non-US venues (PSY-1873) ---------------------------------------------
 
   test("venue timezone anchors a Leeds date-only show at 20:00 local", () => {
-    // The production defect, exactly: without the venue's zone, "England" runs
-    // through the US state map and lands on 20:00 America/Phoenix, which is
-    // 03:00Z the NEXT day, rendered as "Sat, Oct 24, 4:00 AM" in Europe/London.
-    expect(normalizeDate("2026-10-23", "England")).toBe("2026-10-24T03:00:00Z");
+    // 20:00 America/Phoenix would be 03:00Z the NEXT day, 4:00 AM in London.
+    expect(normalizeDate("2026-10-23", "England")).toBe("2026-10-23");
     expect(normalizeDate("2026-10-23", "England", "Europe/London")).toBe(
       "2026-10-23T19:00:00Z",
     );
@@ -1446,7 +1441,7 @@ describe("normalizeDate", () => {
 
 // -- venue zone -------------------------------------------------------------
 
-describe("venueZone", () => {
+describe("firstVenuePlace", () => {
   test("carries the matched venue ROW's state and zone, not the batch's claim", async () => {
     // The wiring under test is resolveVenues copying `state` off the search hit.
     // Without it every existing venue reads as stateless and the times refuse.
@@ -1464,7 +1459,7 @@ describe("venueZone", () => {
     expect(resolved[0].matchedState).toBe("IL");
     expect(resolved[0].timezone).toBe("America/Chicago");
 
-    expect(venueZone(resolved, { state: "Illinois", venues: [{ name: "Lincoln Hall", state: "Illinois" }] })).toEqual({
+    expect(firstVenuePlace(resolved, { state: "Illinois", venues: [{ name: "Lincoln Hall", state: "Illinois" }] })).toMatchObject({
       state: "IL",
       timezone: "America/Chicago",
     });
@@ -1481,7 +1476,7 @@ describe("venueZone", () => {
       { name: "Village Underground", city: "London", state: "England" },
     ]);
     expect(resolved[0].matchedState).toBe("");
-    expect(venueZone(resolved, { state: "England", venues: [{ name: "Village Underground", state: "England" }] })).toEqual({
+    expect(firstVenuePlace(resolved, { state: "England", venues: [{ name: "Village Underground", state: "England" }] })).toMatchObject({
       state: "",
       timezone: undefined,
     });
@@ -1489,7 +1484,7 @@ describe("venueZone", () => {
 
   test("a venue this run will create has no row, so the stated location stands", () => {
     const resolved = [{ name: "Boom Leeds", state: "England", status: "new" as const }];
-    expect(venueZone(resolved, { state: "England", venues: [{ name: "Boom Leeds", state: "England" }] })).toEqual({
+    expect(firstVenuePlace(resolved, { state: "England", venues: [{ name: "Boom Leeds", state: "England" }] })).toEqual({
       state: "England",
     });
   });
@@ -1503,7 +1498,7 @@ describe("venueZone", () => {
     plan.input.state = "IL";
     plan.input.venues[0].state = "IL";
 
-    const zone = venueZone(plan.venues, plan.input);
+    const zone = firstVenuePlace(plan.venues, plan.input);
     const written = buildShowPayload(plan).event_date as string;
     const window = showDedupWindow(plan.input.event_date, zone.state, zone.timezone);
 
@@ -1518,7 +1513,7 @@ describe("venueZone", () => {
     const plan = planWithTimes({ music_at: "8:00 PM" });
     plan.input.event_date = "2026-09-06T01:00:00Z";
 
-    const zone = venueZone(plan.venues, plan.input);
+    const zone = firstVenuePlace(plan.venues, plan.input);
     const written = buildShowPayload(plan).event_date as string;
     const window = showDedupWindow(plan.input.event_date, zone.state, zone.timezone);
 
@@ -1530,23 +1525,22 @@ describe("venueZone", () => {
     // Mirrors `venue?.state ?? show.state` in showTimingInput: a stored empty
     // string is the row's answer; only an absent field falls through.
     const absent = [{ id: 7, name: "V", status: "existing" as const }];
-    expect(venueZone(absent, { state: "IL", venues: [{ name: "V" }] }).state).toBe("IL");
+    expect(firstVenuePlace(absent, { state: "IL", venues: [{ name: "V" }] }).state).toBe("IL");
 
     const empty = [{ id: 7, name: "V", matchedState: "", status: "existing" as const }];
-    expect(venueZone(empty, { state: "IL", venues: [{ name: "V" }] }).state).toBe("");
+    expect(firstVenuePlace(empty, { state: "IL", venues: [{ name: "V" }] }).state).toBe("");
   });
 
   test("event_date follows the venue row too, not only the clocks", () => {
-    // The row is stateless and unzoned, so every clock on this show resolves
-    // through the America/Phoenix default -- including the date-only anchor,
-    // which is the zone the page will bucket the day in.
+    // The row is stateless and unzoned, so no zone is known for this show,
+    // whatever state the batch states.
     const plan = planWithTimes({});
     plan.venues[0].timezone = undefined;
     plan.venues[0].matchedState = "";
     plan.input.state = "IL";
     plan.input.venues[0].state = "IL";
 
-    expect(buildShowPayload(plan).event_date).toBe("2026-09-05T03:00:00Z");
+    expect(buildShowPayload(plan).event_date).toBe(plan.input.event_date);
   });
 });
 

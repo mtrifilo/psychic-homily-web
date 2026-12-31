@@ -25,6 +25,13 @@ export type LabelStatus = NonNullable<
   NonNullable<operations['get-labels']['parameters']['query']>['status']
 >
 
+/** The orders `GET /labels` accepts. */
+export type LabelSort = NonNullable<
+  NonNullable<operations['get-labels']['parameters']['query']>['sort']
+>
+
+export type LabelNearCounts = components['schemas']['GetLabelNearShowCountsResponseBody']
+
 /** Labels for display */
 export const LABEL_STATUS_LABELS: Record<LabelStatus, string> = {
   active: 'Active',
@@ -92,9 +99,17 @@ export interface LabelListItem {
   slug: string
   city: string | null
   state: string | null
+  founded_year: number | null
   status: string
   artist_count: number
   release_count: number
+  /** With `include_upcoming` only: the total on the label's own page. */
+  upcoming_show_count?: number
+  /**
+   * With `include_upcoming` only, at most three: the ones playing soonest, or
+   * the first by name for a label with no upcoming shows.
+   */
+  artists?: LabelArtist[]
 }
 
 export interface LabelSearchResponse {

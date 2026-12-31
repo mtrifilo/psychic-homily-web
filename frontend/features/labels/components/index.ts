@@ -1,4 +1,3 @@
-export { LabelCard } from './LabelCard'
 // LabelDetail stays barrel-exported, unlike its shows/tags/scenes/releases peers:
 // this barrel is not reachable from `app/layout.tsx`, so listing it costs only
 // the routes that import this barrel. The /labels list route imports LabelList

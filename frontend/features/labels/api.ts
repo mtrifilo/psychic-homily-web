@@ -15,6 +15,9 @@ import { API_BASE_URL } from '@/lib/api-base'
 export const labelEndpoints = {
   LIST: `${API_BASE_URL}/labels`,
   SEARCH: `${API_BASE_URL}/labels/search`,
+  /** Upcoming shows in `cities` (the `?cities=` wire format) per label, at most 100 ids. */
+  NEAR_COUNTS: (labelIds: readonly number[], cities: string) =>
+    `${API_BASE_URL}/labels/near-show-counts?${new URLSearchParams({ label_ids: labelIds.join(','), cities })}`,
   GET: (idOrSlug: string | number) => `${API_BASE_URL}/labels/${idOrSlug}`,
   CREATE: `${API_BASE_URL}/labels`,
   UPDATE: (labelId: string | number) => `${API_BASE_URL}/labels/${labelId}`,
@@ -67,6 +70,8 @@ export const labelQueryKeys = {
   all: ['labels'] as const,
   list: (filters?: Record<string, unknown>) =>
     ['labels', 'list', filters] as const,
+  nearCounts: (labelIds: readonly number[], cities: string) =>
+    ['labels', 'near-counts', labelIds, cities] as const,
   search: (query: string) =>
     ['labels', 'search', query.toLowerCase()] as const,
   detail: (idOrSlug: string | number) => ['labels', 'detail', String(idOrSlug)] as const,

@@ -300,6 +300,9 @@ test.each(runs)("ph %s exits %i", async (_name, expected, args, items) => {
 describe("a venue with an empty state", () => {
   const room = { name: "Village Underground", city: "London", state: "" };
   const londonShow = show("Act", { city: "London", state: "", venues: [room] });
+  beforeEach(() => {
+    reads["/admin/venues/timezone"] = { timezone: "Europe/London" };
+  });
 
   test.each([false, true])("cannot be created by a show (confirm %p)", async (confirm) => {
     expect(await submitShows(client(), JSON.stringify([londonShow, show("Act")]), confirm)).toMatchObject({ created: 1, failed: 1 });
@@ -332,13 +335,15 @@ describe("a venue with an empty state", () => {
     expect(writes).toEqual(confirm ? ["POST /admin/venues O2 Academy Brixton"] : []);
   });
 
-  test("a dry run does not guess the timezone of a venue still to be created", async () => {
+  test("a dry run reads every clock in the timezone the venue will be created with", async () => {
     const items = [
       { entity_type: "venue", ...room, country: "England" },
       { entity_type: "show", ...londonShow, doors_at: "7:00 PM", music_at: "8:00 PM" },
     ] as Items;
     await processBatch(items, ENV, false);
-    expect(stderr).toContain("in the venue's timezone, which is set when the venue is created");
+    expect(stderr).toContain("2026-12-30T20:00:00Z");
+    expect(stderr).toContain("2026-12-30T19:00:00Z");
+    expect(stderr).toContain("Europe/London, looked up from the city, venue not created yet");
     expect(stderr).not.toContain("America/Phoenix");
   });
 });

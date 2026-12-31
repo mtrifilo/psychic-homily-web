@@ -42,6 +42,15 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/labels',
 }))
 
+// A signed-out visitor: the list asks who is looking to place "near you".
+vi.mock('@/lib/context/AuthContext', async () => {
+  const { deriveMockAuthSignals } = await import('@/test/authFixture')
+  return {
+    useAuthContext: () =>
+      deriveMockAuthSignals({ authStatus: 'anonymous', user: null }),
+  }
+})
+
 import LabelsPage, { HydratedLabelList, metadata } from './page'
 import { LabelList } from '@/features/labels/components/LabelList'
 import {
@@ -61,7 +70,10 @@ const labelsPayload = {
       slug: 'sub-pop',
       city: 'Seattle',
       state: 'WA',
+      founded_year: 1988,
       status: 'active',
+      upcoming_show_count: 7,
+      artists: [{ id: 5, slug: 'mudhoney', name: 'Mudhoney' }],
       artist_count: 12,
       release_count: 340,
     },
@@ -128,6 +140,14 @@ describe('/labels server-seeded first screen', () => {
     expect(html).not.toContain(LOADER)
   })
 
+  it('server-renders the show count and the artists', async () => {
+    const html = serverRender(await renderBoundary())
+
+    expect(html).toMatch(/>7<\/span>/)
+    expect(html).toContain('Mudhoney')
+    expect(html).toContain('Seattle, WA · since 1988')
+  })
+
   it('server-renders the total and the page links', async () => {
     const html = serverRender(await renderBoundary())
 
@@ -152,8 +172,7 @@ describe('/labels server-seeded first screen', () => {
 
   it.each([
     ['page', '2'],
-    ['tags', 'shoegaze'],
-    ['tag_match', 'any'],
+    ['sort', 'name'],
   ])('skips the read when ?%s= is present', async (key, value) => {
     const boundary = await renderBoundary({ [key]: value })
 
@@ -225,8 +244,8 @@ describeCachedListFallback({
       labelQueryKeys.list({
         city: undefined,
         state: undefined,
-        tags: ['punk'],
-        tagMatch: 'all',
+        sort: 'name',
+        includeUpcoming: true,
         limit: LIST_PAGE_SIZE,
         offset: 0,
       }),
@@ -237,7 +256,7 @@ describeCachedListFallback({
       },
     ],
     row: 'href="/labels/gone-records"',
-    search: 'tags=punk',
+    search: 'sort=name',
   },
   nav,
   apiRequest,

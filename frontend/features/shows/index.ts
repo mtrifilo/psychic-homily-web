@@ -90,6 +90,7 @@ export {
   type ShowUpdate,
   type ShowUpdateResponse,
   useShowUpdate,
+  useRefreshAfterShowUpdate,
 } from './hooks'
 
 export {

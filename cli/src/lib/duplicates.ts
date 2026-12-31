@@ -25,6 +25,8 @@ export interface DuplicateCheckResult {
   existingId?: number;
   existingSlug?: string;
   existingName?: string;
+  /** Where the stored entity is, when it has a place, and a venue's stored zone. */
+  existingPlace?: { city?: string; state?: string; country?: string; timezone?: string };
   /** Set for a release match that credits no artist, so only the title matched. */
   creditsNoArtist?: boolean;
   fields: FieldComparison[];
@@ -442,7 +444,7 @@ export async function searchVenuesByName(
       verified?: boolean;
       // PSY-1873: the geocoded IANA zone. Not a dedup field. It is carried
       // through so the show writer can anchor a date-only show in the venue's
-      // real zone instead of the US state map's Phoenix default.
+      // real zone.
       timezone?: string | null;
       description?: string;
       social?: {
@@ -736,6 +738,8 @@ export async function checkDuplicate(
   return best ? compareWithStored(entityType, proposed, best) : noMatch;
 }
 
+const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+
 /** What a run would do to the stored entity a proposed one matched. */
 function compareWithStored(
   entityType: EntityType,
@@ -769,6 +773,7 @@ function compareWithStored(
     existingId: best.entity.id,
     existingSlug: best.entity.slug,
     existingName: best.entity.name,
+    existingPlace: { city: text(best.entity.city), state: text(best.entity.state), country: text(best.entity.country), timezone: text(best.entity.timezone) },
     creditsNoArtist: best.entity.credits_no_artist === true,
     fields,
     confidence: best.confidence,
@@ -793,6 +798,7 @@ export interface ShowDuplicateResult {
   existingShowSlug?: string;
   /** True when no artist matched and sameTitledNight did. */
   byTitle?: boolean;
+  existingEventDate?: string;
   /** For a show that is no duplicate: shows of that night here that may still be it, by a similar title or a text-only name. */
   possible?: string[];
 }
@@ -856,7 +862,7 @@ function extractCalendarDate(dateStr: string): string {
  * window and the row it is looking for drift apart. That is why this takes the
  * venue's timezone too (PSY-1873): once the writer anchors a Leeds show in
  * Europe/London, a Phoenix-derived window is seven hours off and a re-ingest
- * stops recognising its own rows. Both go through `resolveVenueTimezone`.
+ * stops recognising its own rows. Callers pass both the one zone they resolved.
  *
  * The DAY goes through `readEventDate` for the same reason, not through a
  * leading-ten-character slice. An `event_date` that states its own zone names a
@@ -894,8 +900,8 @@ export const SAME_SHOW_ACT_SCORE = 0.7;
  * Requires at least one resolved venue ID, and an artist ID/name or a title to check.
  * `timezone` (the matched venue's IANA zone) and `state` (its fallback) align
  * the query window with the venue-timezone normalization applied when the show
- * is created. Pass the same pair the writer will. Throws a LookupError when a
- * read fails.
+ * is created. Pass the same pair the writer will. `sameNight` can turn down a
+ * stored start inside that window. Throws a LookupError when a read fails.
  */
 export async function checkShowDuplicate(
   client: APIClient,
@@ -906,6 +912,7 @@ export async function checkShowDuplicate(
   state?: string,
   timezone?: string,
   night: NightTitle = { textOnly: [] },
+  sameNight: (storedStart: string) => boolean = () => true,
 ): Promise<ShowDuplicateResult> {
   const noMatch: ShowDuplicateResult = { isDuplicate: false };
 
@@ -962,7 +969,7 @@ export async function checkShowDuplicate(
     // Check if any venue matches
     const showVenueIds = (show.venues || []).map((v) => v.id);
     const venueOverlap = resolvedVenueIds.some((vid) => showVenueIds.includes(vid));
-    if (!venueOverlap) continue;
+    if (!venueOverlap || !sameNight(show.event_date)) continue;
 
     // Check if any artist matches (by ID or fuzzy name)
     const showArtistIds = (show.artists || []).map((a) => a.id);
@@ -980,6 +987,7 @@ export async function checkShowDuplicate(
         isDuplicate: true,
         existingShowId: show.id,
         existingShowSlug: show.slug,
+        existingEventDate: show.event_date,
         ...(artistIdOverlap || artistNameOverlap ? {} : { byTitle: true }),
       };
     }

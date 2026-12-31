@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useForm, type DeepKeys } from '@tanstack/react-form'
 import { z } from 'zod'
@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { useShowSubmit, type ShowSubmission } from '../hooks/useShowSubmit'
 import {
+  useRefreshAfterShowUpdate,
   useShowUpdate,
   type ShowUpdate,
   type ShowUpdateResponse,
@@ -71,6 +72,7 @@ import {
   billHasArtist,
   isBlankRow,
   isNameOnly,
+  repeatedNameOnlyRows,
   nightCreateFields,
   nightUpdateFields,
   extractedVenueToSelected,
@@ -264,6 +266,13 @@ function makeShowFormSchema(
           })
         })
       }
+      for (const index of repeatedNameOnlyRows(artists)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['artists', index, 'name'],
+          message: 'This name is on the bill twice.',
+        })
+      }
       if (!billHasArtist(artists) && title.trim() === '') {
         ctx.addIssue({
           code: 'custom',
@@ -359,6 +368,13 @@ export function ShowForm({
   const [isPrivateShow, setIsPrivateShow] = useState(false)
   const [orphanedArtists, setOrphanedArtists] = useState<OrphanedArtist[]>([])
   const [showOrphanDialog, setShowOrphanDialog] = useState(false)
+  const refreshAfterUpdate = useRefreshAfterShowUpdate()
+  // The update left this refetch to the form. As a cleanup it also runs when
+  // the form goes away with the question unanswered.
+  useEffect(
+    () => (showOrphanDialog ? refreshAfterUpdate : undefined),
+    [showOrphanDialog, refreshAfterUpdate]
+  )
 
   // Track selected venue for editability checks.
   // Initialize from prefilledVenue, initialData (edit mode), a matched AI
@@ -730,6 +746,15 @@ export function ShowForm({
             : 'Your show has been added.'}
         </p>
         <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+        {/* While this is open nothing else finishes the form. */}
+        <OrphanedArtistsDialog
+          open={showOrphanDialog}
+          artists={orphanedArtists}
+          onClose={() => {
+            setShowOrphanDialog(false)
+            onSuccess?.()
+          }}
+        />
       </div>
     )
   }
@@ -1215,17 +1240,6 @@ export function ShowForm({
           )}
         </form.Subscribe>
       </div>
-
-      {isEditMode && (
-        <OrphanedArtistsDialog
-          open={showOrphanDialog}
-          onOpenChange={setShowOrphanDialog}
-          artists={orphanedArtists}
-          onComplete={() => {
-            onSuccess?.()
-          }}
-        />
-      )}
     </form>
   )
 }

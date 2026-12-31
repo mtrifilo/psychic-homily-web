@@ -57,3 +57,30 @@ func TestApplyGeocoding(t *testing.T) {
 		}
 	})
 }
+
+// The zone answered for a place must be the one a venue created there is stored
+// with: a show is anchored in the first and read in the second.
+func TestTimezoneForPlace_IsTheZoneAVenueThereIsStoredWith(t *testing.T) {
+	s := &VenueService{geocoder: geo.Default()}
+	country := func(c string) *string { return &c }
+	for _, tc := range []struct {
+		city, state string
+		country     *string
+		want        string
+	}{
+		{"London", "England", nil, "Europe/London"},
+		{"London", "", country("United Kingdom"), "Europe/London"},
+		{"London", "ON", nil, "America/Toronto"},
+		{"El Paso", "TX", nil, "America/Denver"},
+		{"Perth", "", country("Australia"), "Australia/Perth"},
+		{"Perth", "WA", nil, ""},
+		{"Nowhere At All", "England", nil, ""},
+	} {
+		v := &catalogm.Venue{City: tc.city, State: tc.state, Country: tc.country}
+		s.applyGeocoding(nil, v)
+		got := s.TimezoneForPlace(tc.city, tc.state, derefString(tc.country))
+		if derefString(got) != tc.want || derefString(v.Timezone) != tc.want {
+			t.Errorf("%s, %s: lookup %q, stored %q, want %q", tc.city, tc.state, derefString(got), derefString(v.Timezone), tc.want)
+		}
+	}
+}
