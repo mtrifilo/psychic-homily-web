@@ -145,3 +145,21 @@ func TestCheckSaved_RefusesWhatThisCommandDidNotSave(t *testing.T) {
 	_, _, err = mbtool.ReadSaved(path, checkSaved)
 	require.ErrorContains(t, err, "is not a record of this command")
 }
+
+// A record is the only way back from a save, so one that is on somebody's disk
+// has to stay readable. Do not adapt this text to a new format.
+func TestReadSaved_ReadsTheFirstFormat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(`{"kind":"save","target":"ENVIRONMENT=\"production\" db=x (oid 1), cluster 2","plan":"save2-skip0-ab","changes":[`+
+		`{"artist_id":1,"name":"Sun","field":"instagram","before":{"instagram":null},"after":{"instagram":"https://instagram.com/sun"}},`+
+		`{"artist_id":2,"name":"Moon","field":"place","before":{"city":null,"country":null,"metro":null,"state":null},"after":{"city":"Chicago","country":"United States","metro":"16980","state":"IL"}}]}`+
+		"\n{\"applied\":true}\n"), 0o600))
+	record, applied, err := mbtool.ReadSaved(path, checkSaved)
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.Equal(t, []change{
+		{ArtistID: 1, Name: "Sun", Field: "instagram", Before: values{"instagram": nil}, After: values{"instagram": ptr("https://instagram.com/sun")}},
+		{ArtistID: 2, Name: "Moon", Field: "place", Before: values{"city": nil, "state": nil, "country": nil, "metro": nil},
+			After: values{"city": ptr("Chicago"), "state": ptr("IL"), "country": ptr("United States"), "metro": ptr("16980")}},
+	}, record.Changes)
+}
