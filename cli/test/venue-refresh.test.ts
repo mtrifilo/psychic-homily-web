@@ -38,6 +38,10 @@ class Server {
   aliases: Record<number, string[]> = {};
   /** What the source row has other than a squarespace recipe for FEED. */
   source: Record<string, unknown> = {};
+  /** What the venue row has other than VENUE. */
+  venue: Record<string, unknown> = {};
+  /** What the time zone lookup answers. */
+  lookedUp: string | null = null;
   /** Paths that answer 500. */
   broken: RegExp | null = null;
   writes: { method: string; path: string; body: Record<string, unknown> }[] = [];
@@ -95,8 +99,9 @@ class Server {
     if (path === "/admin/sources/venue/7") {
       return json({ id: 1, entity_type: "venue", entity_id: 7, source_url: FEED, last_content_hash: null, last_events: null, consecutive_failures: 0, fetch_kind: "squarespace-events", fetch_config: { fetch: [{ url: FEED }] }, ...this.source });
     }
-    if (path === "/venues/7") return json(VENUE);
-    if (path === "/venues/search") return json({ venues: [VENUE] });
+    if (path === "/admin/venues/timezone") return json({ timezone: this.lookedUp });
+    if (path === "/venues/7") return json({ ...VENUE, ...this.venue });
+    if (path === "/venues/search") return json({ venues: [{ ...VENUE, ...this.venue }] });
     if (path === "/venues/7/shows") return json({ shows: this.shows.map(({ doors_at, music_at, ...row }) => row), total: this.shows.length });
     if (path === "/artists/search") return json({ artists: this.artists.filter((a) => this.finds(a, url.searchParams.get("q") ?? "")) });
     const aliasesOf = /^\/artists\/(\d+)\/aliases$/.exec(path)?.[1];
@@ -109,7 +114,7 @@ class Server {
   };
 
   full(show: Show) {
-    return { doors_at: null, music_at: null, is_cancelled: false, ...show, venues: [VENUE] };
+    return { doors_at: null, music_at: null, is_cancelled: false, ...show, venues: [{ ...VENUE, ...this.venue }] };
   }
 }
 
@@ -292,6 +297,14 @@ describe("ph venue refresh, then apply", () => {
     await apply(true);
     expect(process.exitCode).toBe(1);
   }, 30_000);
+});
+
+test("a venue stored without a zone is read in the one the API looks up, which its shows are written in", async () => {
+  server.venue = { city: "London", state: "England", timezone: null };
+  server.lookedUp = "Europe/London";
+  server.act(1, "Headliner");
+  server.list("Headliner", "2027-01-11T20:30:00Z");
+  expect((await refresh()).batch[0]).toMatchObject({ event_date: "2027-01-11", music_at: "8:30 PM" });
 });
 
 describe("the answers in a decisions file", () => {

@@ -23,6 +23,7 @@ import { findVenue } from "../lib/venueMatch";
 import { printable, printableJSON } from "../lib/radio";
 import { dayInZone } from "../lib/showTimes";
 import { resolveVenueTimezone } from "../lib/timezone";
+import { venueZones } from "../lib/venueZone";
 import { adapterFor, parseRecipe, readFeed, recipeRoomNames, scriptedKinds, FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher, type FeedRun } from "../lib/feeds";
 import { contentHash } from "../lib/feeds/contentHash";
 import { compareEvents, eventEntries, hasChanges, MAX_STORED_EVENTS, type EventChanges } from "../lib/feeds/eventList";
@@ -199,6 +200,7 @@ export interface VenueRow {
   name: string;
   city: string;
   state: string;
+  country?: string;
   timezone?: string | null;
 }
 
@@ -374,9 +376,14 @@ async function checkAndRead(
 
   try {
     const { roomNames, read } = origin.open();
-    const venue = await getVenue(deps.client, source.entity_id);
-    report.venue_name = venue.name;
-    const zone = resolveVenueTimezone(venue.state, venue.timezone ?? undefined);
+    const row = await getVenue(deps.client, source.entity_id);
+    report.venue_name = row.name;
+    // The feed is read in the zone `ph batch` and `ph venue apply` write its
+    // shows in. Without a known one they write no times, and the default only
+    // dates the events for the checks.
+    const known = await venueZones(deps.client)(row);
+    const venue = known.timezone ? { ...row, timezone: known.timezone } : row;
+    const zone = known.timezone ?? resolveVenueTimezone();
     const today = dayInZone(deps.now.getTime(), zone);
     const boundDay = dayInZone(showEventDateBound(deps.now).getTime(), zone);
     const window = { today, boundDay };

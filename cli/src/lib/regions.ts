@@ -40,6 +40,13 @@ export interface Reading {
   code?: string;
 }
 
+const US_COUNTRY = /^(us|usa|u\.s\.(a\.)?|(the )?united states( of america)?)$/i;
+
+/** Whether a stated country is the United States. */
+export function isUnitedStates(country: string): boolean {
+  return US_COUNTRY.test(country.trim());
+}
+
 /** Country names in use that differ from the ones Intl gives. */
 const COUNTRY_ALIASES: Record<string, string> = {
   usa: "US", "united states of america": "US", "great britain": "GB", "the netherlands": "NL",

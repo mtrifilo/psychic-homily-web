@@ -442,7 +442,7 @@ export async function searchVenuesByName(
       verified?: boolean;
       // PSY-1873: the geocoded IANA zone. Not a dedup field. It is carried
       // through so the show writer can anchor a date-only show in the venue's
-      // real zone instead of the US state map's Phoenix default.
+      // real zone.
       timezone?: string | null;
       description?: string;
       social?: {

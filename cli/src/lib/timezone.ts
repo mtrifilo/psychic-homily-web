@@ -12,6 +12,8 @@
  * Go suite, the frontend suite, and `cli/test/timezone.test.ts` each assert.
  */
 
+import { isUnitedStates } from "./regions";
+
 /** Map of US state abbreviations to IANA timezones. */
 const STATE_TIMEZONES: Record<string, string> = {
   AZ: "America/Phoenix",
@@ -80,23 +82,28 @@ export function getTimezoneForState(state: string): string {
   return STATE_TIMEZONES[state.toUpperCase()] || "America/Phoenix";
 }
 
-/**
- * Whether the state map actually covers this state, as opposed to handing back
- * its America/Phoenix default.
- *
- * The default is indistinguishable from a real answer once getTimezoneForState
- * has returned, so a caller that needs to know whether a show's zone is KNOWN
- * rather than assumed has to ask before resolving. Mirrors hasTimezoneForState
- * in frontend/lib/utils/timeUtils.ts, which the read surfaces gate their clocks
- * on.
- */
+/** Whether the state map covers this state, as opposed to handing back its America/Phoenix default. */
 export function hasTimezoneForState(state?: string): boolean {
   return !!state && state.toUpperCase() in STATE_TIMEZONES;
 }
 
 /**
- * Whether a zone can be resolved for a show from the venue's own zone or from
- * the state map, rather than from the America/Phoenix default.
+ * The zone that is KNOWN for a venue, undefined when none is.
+ *
+ * The venue's stored zone is the authority: it is the value every read surface
+ * renders the show in. Without one, a US state code names a zone, but only for
+ * a venue whose country is the US or is not stated: "WA" is Western Australia
+ * too. An unloadable zone string counts as none, because Intl.DateTimeFormat
+ * throws a RangeError on it.
+ */
+export function knownTimezone(venue: { state?: string; country?: string; timezone?: string | null }): string | undefined {
+  if (venue.timezone && isValidTimeZone(venue.timezone)) return venue.timezone;
+  if (venue.country?.trim() && !isUnitedStates(venue.country)) return undefined;
+  return hasTimezoneForState(venue.state) ? getTimezoneForState(venue.state!) : undefined;
+}
+
+/**
+ * Whether a zone is known for a show, rather than the America/Phoenix default.
  *
  * Mirrors isShowTimezoneResolved in frontend/lib/utils/formatters.ts. The read
  * surfaces that print a clock (the status stripe's DOORS / MUSIC / start-time
@@ -107,38 +114,24 @@ export function isShowTimezoneResolved(
   state?: string,
   timezone?: string,
 ): boolean {
-  return (!!timezone && isValidTimeZone(timezone)) || hasTimezoneForState(state);
+  return knownTimezone({ state, timezone }) !== undefined;
 }
 
 /**
- * Resolve the IANA zone a show's wall-clock time should be read in.
- *
- * Precedence, and the reason it is stated in one place: a venue that is already
- * in the database carries the zone the geocoder resolved for it, and that is the
- * SAME value every read surface renders the show in. The state map is a guess
- * for venues without one, and outside the US it is not even a guess: it hands
- * back America/Phoenix for "England", "QC", or "" alike.
- *
- * PSY-1873: `ph submit-show` keyed on the state map alone, so a date-only show
- * at a venue outside the US was written as 20:00 Phoenix while the show page,
- * which reads venues.timezone, rendered it in the venue's real zone. That is
- * wrong by the offset between the two, which for European venues moves the
- * show onto the following calendar day at around 4 AM. Nearly every show at a
- * non-US venue in production carried that signature.
+ * The zone to READ a stored show's day and clock in: the known one, else
+ * America/Phoenix, which is what the site itself renders such a show in.
  *
  * Mirrors the LOGIC of resolveShowTimezone in
- * frontend/lib/utils/formatters.ts, though not its memoization: that one sits
- * on a render path that asks the same question hundreds of times, while this
- * resolves once per show in a batch. An unloadable zone string falls through to
- * the state map rather than crashing, because Intl.DateTimeFormat throws a
- * RangeError on a bad zone.
+ * frontend/lib/utils/formatters.ts. Never write a local date or clock in its
+ * answer: the default is not a zone anybody stated, and 20:00 Phoenix is
+ * already the next morning in Europe. A writer asks knownTimezone, or
+ * venueZones, which can also look a zone up.
  */
 export function resolveVenueTimezone(
   state?: string,
   timezone?: string,
 ): string {
-  if (timezone && isValidTimeZone(timezone)) return timezone;
-  return getTimezoneForState(state || "");
+  return knownTimezone({ state, timezone }) ?? getTimezoneForState("");
 }
 
 /** Whether an IANA zone name exists in this runtime's tz database. */

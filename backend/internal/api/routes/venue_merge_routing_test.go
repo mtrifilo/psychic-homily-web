@@ -136,3 +136,11 @@ func TestVenueMergeRejectsNonAdmin(t *testing.T) {
 		t.Errorf("GET /admin/venues/possible-twins as a non-admin = %d, want 403; body: %s", w.Code, w.Body.String())
 	}
 }
+
+func TestVenueTimezoneRouteRequiresAdmin(t *testing.T) {
+	w := httptest.NewRecorder()
+	newTestRouter(t).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/venues/timezone?city=London", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("GET /admin/venues/timezone unauthenticated = %d, want 401; body: %s", w.Code, w.Body.String())
+	}
+}

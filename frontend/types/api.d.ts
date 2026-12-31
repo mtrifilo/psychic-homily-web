@@ -1929,6 +1929,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/venues/timezone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get admin venues timezone */
+        get: operations["get-admin-venues-timezone"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/venues/unverified": {
         parameters: {
             query?: never;
@@ -17798,6 +17815,10 @@ export interface components {
              */
             year: number;
         };
+        VenueTimezoneResponseBody: {
+            /** @description IANA timezone a venue at this place is stored with, null when the place is not found */
+            timezone: string | null;
+        };
         VenueWithShowCountResponse: {
             address: string | null;
             age_policy: string | null;
@@ -22104,6 +22125,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PossibleVenueTwinsResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-admin-venues-timezone": {
+        parameters: {
+            query: {
+                /**
+                 * @description Venue city
+                 * @example London
+                 */
+                city: string;
+                /**
+                 * @description Venue state as it is or would be stored; may be empty
+                 * @example England
+                 */
+                state?: string;
+                /**
+                 * @description Venue country; leave it out when the venue has none
+                 * @example United Kingdom
+                 */
+                country?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VenueTimezoneResponseBody"];
                 };
             };
             /** @description Error */
