@@ -186,8 +186,9 @@ type NotificationLogEntry struct {
 	// ending in "and N more" when it names fewer than AlertReleaseArtistCount.
 	AlertReleaseArtists string `json:"alert_release_artists,omitempty"`
 	// AlertReleaseURL is where the row links, set ONLY when the roundup covers
-	// exactly one record; a label_digest row carries it too. A multi-record roundup has no single page, so it is left empty and
-	// the frontend uses its own fallback.
+	// exactly one record; a label_digest row carries it too. A multi-record
+	// roundup has no single page, so it is left empty and the frontend uses its
+	// own fallback.
 	AlertReleaseURL string `json:"alert_release_url,omitempty" doc:"Root-relative path of the release, set only when the roundup covers one"`
 
 	// Label-digest enrichment fields, populated only for label_digest rows
@@ -196,7 +197,9 @@ type NotificationLogEntry struct {
 	//
 	// Resolved from label_release_alert_batch at read time: a release that was
 	// deleted or taken off the label, and a label the reader has unfollowed, drop
-	// out. A row that is left with nothing keeps its place without counts.
+	// out. Following it again does not bring it back, since only follows made
+	// before the row was sent count. A row that is left with nothing keeps its
+	// place without counts.
 	//
 	// AlertLabelCount is the number of followed labels with something new, in
 	// full, unlike AlertLabels.

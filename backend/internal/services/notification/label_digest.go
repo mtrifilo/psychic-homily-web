@@ -173,7 +173,8 @@ const labelDigestListLimit = 100
 // The members are read live, by the rules of the flush: the release is still on
 // the label and was announceable when it accrued. Of the reader's follows only
 // those made before the row was sent count, so following a label today adds
-// nothing to earlier weeks, while unfollowing one takes it out of them.
+// nothing to earlier weeks, while unfollowing one takes it out of them for good: a
+// new follow has a new date.
 //
 // The switch is not looked at: turning the roundup off stops new rows and leaves
 // the delivered ones as they were.

@@ -29,6 +29,12 @@ import (
 //     included, and accrues nothing new;
 //   - the seed commands, which accrue nothing.
 //
+// Merging artists moves no label, and there is no merge of releases or labels.
+//
+// The release is judged once, when the label is put on it. One without a date
+// then accrues nothing, also when its date is filled in later, as with the
+// followed artists' roundup.
+//
 // There is no trigger on release_labels for this, because a trigger could not
 // tell those apart.
 

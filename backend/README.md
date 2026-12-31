@@ -948,7 +948,8 @@ release): through `POST /admin/labels/{label_id}/releases`, which the `ph` CLI
 uses, or with a new album from `apply-musicbrainz-albums`.
 `apply-musicbrainz-labels` never accrues. Accrual does not look at who follows
 the label, so a reader who follows it or turns the roundup on in the middle of a
-week gets that whole week.
+week gets that whole week. A release whose date is filled in after its label was
+added is not reported.
 
 `DISABLE_LABEL_RELEASE_ALERTS` gates both halves, like the flag above, and dispatched
 rows of `label_release_alert_batch` must stay for the same reason. The tuning

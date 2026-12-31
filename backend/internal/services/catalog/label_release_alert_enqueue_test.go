@@ -105,6 +105,17 @@ func (suite *LabelServiceIntegrationTestSuite) TestLabelAccrual_ALinkThatIsThere
 	suite.Equal(number, *suite.storedCatalogNumber(id, label.ID))
 }
 
+func (suite *LabelServiceIntegrationTestSuite) TestLabelAccrual_ADateFilledInLaterAccruesNothing() {
+	label, editor := suite.createTestLabel("Sacred"), suite.createTestEditor()
+	id := suite.datedRelease("Undated", nil, nil)
+	suite.Require().NoError(suite.labelService.AddReleaseToLabel(label.ID, id, nil, false, editor))
+	day := time.Now().UTC().Format(time.DateOnly)
+	_, err := NewReleaseService(suite.db).UpdateRelease(id, &contracts.UpdateReleaseRequest{ReleaseDate: &day})
+	suite.Require().NoError(err)
+	suite.Require().NoError(suite.labelService.AddReleaseToLabel(label.ID, id, nil, false, editor))
+	suite.Empty(suite.labelBatch())
+}
+
 func (suite *LabelServiceIntegrationTestSuite) TestLabelAccrual_TwoAtOnceAccrueOnce() {
 	label, editor := suite.createTestLabel("Sacred"), suite.createTestEditor()
 	day := time.Now().UTC().Format(time.DateOnly)

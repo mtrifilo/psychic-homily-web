@@ -19,8 +19,11 @@
 -- covers the whole week also when they followed the label in the middle of it.
 -- Growth is bounded by what is announceable.
 --
--- dispatched_at is bookkeeping; uq_notification_log_label_digest (below) is what
--- prevents a second row for a reader.
+-- uq_notification_log_label_digest (below) is what prevents a second row for a
+-- reader. dispatched_at decides who is considered at all: a week goes only to
+-- followers of labels with an undispatched row in it. Clearing it would send an
+-- old week to everyone who began to follow such a label, or turned the roundup
+-- on, since that week was delivered.
 --
 -- Both foreign keys CASCADE: a deleted release or label leaves its weeks, and a
 -- delivered roundup names what remains.

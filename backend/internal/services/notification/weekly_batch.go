@@ -74,8 +74,8 @@ func (f *weeklyBatchFailures) clear(key weeklyBatchWeek) {
 //
 // deliver resolves and delivers one week. It returns every member it READ,
 // delivered or not, and those are stamped after it succeeds, never before: a
-// crash in between costs a silent re-run, whereas marking first would lose the
-// roundup. It must be safe to repeat, since a failed or re-selected week comes
+// crash in between costs a re-run that is silent for whoever has the week's row,
+// whereas marking first would lose the roundup. It must be safe to repeat, since a failed or re-selected week comes
 // back.
 //
 // ctx is honoured between weeks: a week can be an unbounded number of
@@ -234,7 +234,7 @@ func (s *NotificationFilterService) noteWeeklyBatchFailure(
 // created_at before its INSERT commits, so a row can become visible after a
 // watermark while carrying an earlier created_at. A row the flush did not read
 // keeps dispatched_at NULL and re-selects the week, where the delivery claim
-// makes the re-run silent. Pairs, not two id lists, which would stamp their
+// makes the re-run silent for whoever has the week's row. Pairs, not two id lists, which would stamp their
 // cross product.
 func (b weeklyBatch) markDispatched(db *gorm.DB, week string, members []weeklyBatchMember) {
 	if len(members) == 0 {

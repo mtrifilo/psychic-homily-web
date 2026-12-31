@@ -207,6 +207,9 @@ func (s *NotificationFilterSuite) TestLabelDigest_ADeliveredRowDoesNotGrow() {
 	s.Empty(lines)
 	s.Equal([]int{0, 0}, []int{entry.AlertLabelCount, entry.AlertReleaseCount}, "the row stays, without counts")
 	s.NotEmpty(entry.AlertBucket)
+	s.followLabels(reader, sacred)
+	_, lines = s.labelDigest(reader)
+	s.Empty(lines, "a new follow has a new date")
 }
 
 func (s *NotificationFilterSuite) TestLabelDigest_AnEmptyWeekMakesNoRow() {
