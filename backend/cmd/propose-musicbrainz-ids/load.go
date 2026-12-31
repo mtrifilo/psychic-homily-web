@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
 )
 
@@ -200,14 +201,14 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 		byID[r.ArtistID].ShowPlaces = append(byID[r.ArtistID].ShowPlaces, r.Place)
 	}
 	for _, r := range bills {
-		byID[r.ArtistID].Bills[mbtool.IDKey(r.MBID)] = bill{PeerID: r.PeerID, PeerName: r.PeerName, Date: r.Date}
+		byID[r.ArtistID].Bills[mbdump.IDKey(r.MBID)] = bill{PeerID: r.PeerID, PeerName: r.PeerName, Date: r.Date}
 	}
 	for _, r := range labels {
 		byID[r.ArtistID].Labels = append(byID[r.ArtistID].Labels, r.Label)
 	}
 	// Read by falling id, so the oldest artist is named when two hold one id.
 	for _, r := range held {
-		snap.IDsInUse[mbtool.IDKey(r.MBID)] = heldID{ArtistID: r.ID, Name: r.Name}
+		snap.IDsInUse[mbdump.IDKey(r.MBID)] = heldID{ArtistID: r.ID, Name: r.Name}
 	}
 	return snap, nil
 }

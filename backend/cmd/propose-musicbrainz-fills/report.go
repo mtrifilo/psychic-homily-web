@@ -2,7 +2,6 @@ package main
 
 import (
 	"io"
-	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
@@ -90,39 +89,23 @@ func count(entries []fills.Entry, leftOut []fills.LeftOut) fills.Counts {
 }
 
 // drawSample takes half of the sample from the artists with an upcoming show and
-// half from the others, so each gets an error rate of its own. A group too small
-// for its half leaves the rest to the other. The draw does not depend on the
-// order of the shows.
+// half from the others.
 func drawSample(entries []fills.Entry, size int) fills.Sample {
-	s := fills.Sample{Seed: sampleSeed, Entries: []fills.SampledEntry{}}
-	random := rand.New(rand.NewPCG(sampleSeed, 0))
-	draw := func(upcoming bool) []fills.Entry {
-		var pool []fills.Entry
-		for _, e := range entries {
-			if e.HasProposal() && (e.NextShow != nil) == upcoming {
-				pool = append(pool, e)
-			}
-		}
-		slices.SortFunc(pool, func(a, b fills.Entry) int { return int(a.ArtistID) - int(b.ArtistID) })
-		random.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
-		return pool
+	proposed := func(upcoming bool) []fills.Entry {
+		return slices.DeleteFunc(slices.Clone(entries), func(e fills.Entry) bool {
+			return !e.HasProposal() || (e.NextShow != nil) != upcoming
+		})
 	}
-	first, second := draw(true), draw(false)
-	fromFirst := min(len(first), max(size/2, size-len(second)))
-	fromSecond := min(len(second), size-fromFirst)
-	for _, e := range slices.Concat(first[:fromFirst], second[:fromSecond]) {
+	s := fills.Sample{Seed: sampleSeed, Entries: []fills.SampledEntry{}}
+	for _, e := range mbtool.DrawSample(proposed(true), proposed(false), func(e fills.Entry) uint { return e.ArtistID }, sampleSeed, size) {
 		s.Entries = append(s.Entries, fills.SampledEntry{Entry: e})
 	}
 	return s
 }
 
 func printReport(w io.Writer, r fills.Report) {
-	for _, group := range []struct {
-		title string
-		fills.Group
-	}{{"Artists with an upcoming show", r.Counts.WithUpcomingShow}, {"Artists without an upcoming show", r.Counts.Others}} {
-		printGroup(w, group.title, group.Group)
-	}
+	printGroup(w, "Artists with an upcoming show", r.Counts.WithUpcomingShow)
+	printGroup(w, "Artists without an upcoming show", r.Counts.Others)
 	mbtool.Say(w, "Artists with an id that were left out:\n")
 	for _, reason := range mbtool.SortedKeys(r.Counts.LeftOut) {
 		mbtool.Say(w, "  %-24s %6d\n", reason, r.Counts.LeftOut[reason])
@@ -132,7 +115,10 @@ func printReport(w io.Writer, r fills.Report) {
 	mbtool.Say(w, "\nThe first %d artists with a proposal:\n", printedProposals)
 	printed := 0
 	for _, e := range r.Artists {
-		if !e.HasProposal() || printed == printedProposals {
+		if printed == printedProposals {
+			break
+		}
+		if !e.HasProposal() {
 			continue
 		}
 		printed++

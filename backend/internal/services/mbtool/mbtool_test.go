@@ -70,6 +70,25 @@ func TestLoadNamedEnv_MustNameTheDatabase(t *testing.T) {
 	assert.Equal(t, "the-file's", os.Getenv("DATABASE_URL"))
 }
 
+func TestLoadNamedEnv_NeedsEveryRequiredValue(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://shell/db")
+	t.Setenv("ENVIRONMENT", "development")
+	dir := t.TempDir()
+	load := func(path string) error { return LoadNamedEnv(path, "DATABASE_URL", "ENVIRONMENT") }
+	write := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path
+	}
+	require.Error(t, load(filepath.Join(dir, "none")))
+	require.ErrorContains(t, load(write("no-url", "ENVIRONMENT=test\n")), "sets no DATABASE_URL")
+	require.ErrorContains(t, load(write("no-env", "DATABASE_URL=postgres://file/db\n")), "sets no ENVIRONMENT")
+	assert.NotContains(t, load(write("bad", "s3cret value without equals\n")).Error(), "s3cret")
+	require.NoError(t, load(write("good", "DATABASE_URL=postgres://file/db\nENVIRONMENT=production\n")))
+	assert.Equal(t, "postgres://file/db", os.Getenv("DATABASE_URL"), "the named file wins")
+	assert.Equal(t, "production", os.Getenv("ENVIRONMENT"))
+}
+
 func TestWriteReport_ShowsInvisibleCharacters(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "report.json")
 	name := "A\u202eB\u0085C\U000e0041"

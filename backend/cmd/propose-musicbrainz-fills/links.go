@@ -1,13 +1,12 @@
 package main
 
 import (
-	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
+	"psychic-homily-backend/cmd/propose-musicbrainz-fills/fills"
 	"psychic-homily-backend/internal/services/enrich"
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
@@ -18,9 +17,6 @@ const website = "website"
 
 // platformFields are the link columns that hold a page on one platform.
 var platformFields = []string{"spotify", "bandcamp", "instagram", "facebook", "twitter", "youtube", "soundcloud"}
-
-// maxLinkLength is the width of an artist's link columns, and the cap of the API.
-const maxLinkLength = 255
 
 const officialHomepage = "official homepage"
 
@@ -56,7 +52,7 @@ func linksByField(theirs *mbdump.Artist) map[string][]theirLink {
 			l.value, l.why = profile(field, link.URL)
 		}
 		if l.value != "" {
-			if err := validate(field, l.value); err != nil {
+			if err := fills.CheckLink(field, l.value); err != nil {
 				l.value, l.why = "", err.Error()
 			}
 		}
@@ -191,18 +187,6 @@ func profile(field, raw string) (value, why string) {
 		return n.base + last, ""
 	}
 	return "", notAProfile
-}
-
-// validate applies the checks of the paths that write an artist's links.
-func validate(field, value string) error {
-	label := utils.SocialFieldLabels[field]
-	if n := utf8.RuneCountInString(value); n > maxLinkLength {
-		return fmt.Errorf("%s has %d characters, more than %d", label, n, maxLinkLength)
-	}
-	if err := utils.ValidateHTTPURL(value, label); err != nil {
-		return err
-	}
-	return utils.ValidateSocialHost(field, label, value)
 }
 
 // raws lists the links as MusicBrainz has them, each once.

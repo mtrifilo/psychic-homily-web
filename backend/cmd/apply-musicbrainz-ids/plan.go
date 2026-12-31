@@ -10,7 +10,7 @@ import (
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
 	catalogm "psychic-homily-backend/internal/models/catalog"
-	"psychic-homily-backend/internal/services/mbtool"
+	"psychic-homily-backend/internal/services/mbdump"
 )
 
 const (
@@ -80,7 +80,7 @@ func (a storedArtist) idKey() string {
 	if a.MBID == nil {
 		return ""
 	}
-	return mbtool.IDKey(*a.MBID)
+	return mbdump.IDKey(*a.MBID)
 }
 
 // stored is what a plan is checked against.
@@ -222,7 +222,7 @@ func (p plan) loadPlays(tx *gorm.DB) (map[uint]plays, error) {
 	}
 	list := make([]wanted, len(p.Changes))
 	for i, c := range p.Changes {
-		list[i] = wanted{c.ArtistID, mbtool.IDKey(p.mbid(c))}
+		list[i] = wanted{c.ArtistID, mbdump.IDKey(p.mbid(c))}
 	}
 	doc, err := json.Marshal(list)
 	if err != nil {

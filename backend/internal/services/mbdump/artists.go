@@ -99,7 +99,7 @@ func (d *Dump) LoadArtists(ctx context.Context, mbids []string) (*Artists, error
 	l := d.newArtistLoad(ctx, &out.Rows)
 	asked := map[string]bool{}
 	for _, id := range mbids {
-		asked[idKey(id)] = true
+		asked[IDKey(id)] = true
 	}
 	// The old ids come first, so that one read of the artists finds the ids that
 	// replaced them.

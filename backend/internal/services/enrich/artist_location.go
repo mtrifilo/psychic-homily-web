@@ -559,7 +559,7 @@ func matchMBLocation(candidates []pipeline.MBArtistResult, name string) (Resolve
 		if pipeline.NormalizeArtistName(c.Name) != want {
 			continue
 		}
-		if loc, ok := LocationFromMBResult(c); ok {
+		if loc, ok := locationFromMBResult(c); ok {
 			// PSY-1249: carry the matched MB artist's MBID through to the write, but
 			// only if it's a canonical UUID — never let a malformed id into the
 			// identity column (the location still fills regardless).
@@ -657,12 +657,12 @@ func canonicalizeCountry(loc ResolvedLocation) ResolvedLocation {
 	return loc
 }
 
-// LocationFromMBResult extracts a ResolvedLocation from a MusicBrainz artist
+// locationFromMBResult extracts a ResolvedLocation from a MusicBrainz artist
 // search result. MB tags areas by Type — "City" (origin city), "Subdivision"
 // (US state, full name → utils.StateNameToAbbrev), "Country" — and carries a
 // separate ISO-2 Country code. BeginArea is the specific origin (preferred for
 // city); Area is the broader area. Returns ok=false when nothing usable is found.
-func LocationFromMBResult(r pipeline.MBArtistResult) (ResolvedLocation, bool) {
+func locationFromMBResult(r pipeline.MBArtistResult) (ResolvedLocation, bool) {
 	var loc ResolvedLocation
 	for _, a := range []*pipeline.MBArea{r.BeginArea, r.Area} {
 		if a == nil {

@@ -70,7 +70,7 @@ func TestProfile(t *testing.T) {
 		assert.Equal(t, tc.want, value, tc.link)
 		assert.Equal(t, tc.want == "", why != "", "a refusal has a reason: %s", tc.link)
 		if value != "" {
-			assert.NoError(t, validate(tc.field, value))
+			assert.NoError(t, fills.CheckLink(tc.field, value))
 		}
 	}
 }

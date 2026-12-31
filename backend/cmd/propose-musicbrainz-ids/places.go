@@ -71,10 +71,10 @@ func comparePlace(ours place, area []mbdump.Area) placeVerdict {
 		return placeUnknown
 	}
 	if ourCountry != theirCountry {
-		if ourCountry == mbtool.UnitedStates && mbtool.USTerritories[theirCountry] && strings.TrimSpace(ours.State) == "" {
-			return placeUnknown
+		if mbtool.CountryDiffers(ours, theirCountry) {
+			return placeDiffers
 		}
-		return placeDiffers
+		return placeUnknown
 	}
 	inCity := func(names []string) bool {
 		for _, name := range names {

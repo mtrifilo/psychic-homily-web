@@ -1,6 +1,7 @@
 package mbtool
 
 import (
+	"slices"
 	"strings"
 
 	"psychic-homily-backend/internal/services/geo"
@@ -28,20 +29,20 @@ func (p Place) String() string {
 	return strings.Join(parts, ", ")
 }
 
-// USTerritories have a country code of their own, which MusicBrainz files them
+// usTerritories have a country code of their own, which MusicBrainz files them
 // under, though an address there names the US.
-var USTerritories = map[string]bool{"PR": true, "VI": true, "GU": true, "AS": true, "MP": true}
+var usTerritories = map[string]bool{"PR": true, "VI": true, "GU": true, "AS": true, "MP": true}
 
 // CountryOf reads the country of one of our places. The country field comes
 // first, since a state such as WA can lie outside the US.
 func CountryOf(p Place) string {
 	state := strings.ToUpper(strings.TrimSpace(p.State))
-	if iso, ok := geo.CountryToISO(p.State); ok && USTerritories[iso] {
+	if iso, ok := geo.CountryToISO(p.State); ok && usTerritories[iso] {
 		state = iso
 	}
 	country, ok := geo.CountryToISO(p.Country)
 	switch {
-	case (!ok || country == UnitedStates) && USTerritories[state]:
+	case (!ok || country == UnitedStates) && usTerritories[state]:
 		return state
 	case ok:
 		return country
@@ -52,18 +53,35 @@ func CountryOf(p Place) string {
 	return geo.ResolveCountryISO(p.State, p.Country)
 }
 
+// CountryDiffers reports whether the country of one of our places is known and
+// is another than iso. A US address without a state can lie in a US territory.
+func CountryDiffers(ours Place, iso string) bool {
+	country := CountryOf(ours)
+	if country == UnitedStates && usTerritories[iso] && strings.TrimSpace(ours.State) == "" {
+		return false
+	}
+	return country != "" && country != iso
+}
+
+// ToNearestCountry ends an area, given with the areas around it, at the nearest
+// country. MusicBrainz has countries within others: the Netherlands lie in the
+// Kingdom of the Netherlands.
+func ToNearestCountry(area []mbdump.Area) []mbdump.Area {
+	if at := slices.IndexFunc(area, func(a mbdump.Area) bool { return a.Type == "Country" }); at >= 0 {
+		return area[:at+1]
+	}
+	return area
+}
+
 // DescribePlaces writes MusicBrainz's places for a person to read. Counties and
 // areas above the country say nothing that helps.
 func DescribePlaces(places [][]mbdump.Area) string {
 	var out []string
 	for _, area := range places {
 		var parts []string
-		for i, a := range area {
+		for i, a := range ToNearestCountry(area) {
 			if i == 0 || (a.Type != "County" && a.Type != "") {
 				parts = append(parts, a.Name)
-			}
-			if a.Type == "Country" {
-				break
 			}
 		}
 		out = append(out, strings.Join(parts, ", "))

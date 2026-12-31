@@ -65,7 +65,7 @@ func describeArtists(artists []*ourArtist, but uint) string {
 }
 
 func decide(a *ourArtist, their *mbdump.Artist) fills.Entry {
-	e := fills.Entry{ArtistID: a.ID, Name: a.Name, Slug: a.Slug, NextShow: a.NextShow, Contradictions: []fills.Contradiction{}, Agrees: []string{}, Links: []fills.Link{}}
+	e := fills.Entry{ArtistID: a.ID, Name: a.Name, Slug: a.Slug, NextShow: a.NextShow, Links: []fills.Link{}}
 	e.MusicBrainz = fills.MusicBrainz{ID: their.MBID, Name: their.Name, NameDiffers: nameDiffers(a.Name, their.Name),
 		Disambiguation: their.Disambiguation, Place: mbtool.DescribePlaces(their.Places)}
 	e.Contradictions, e.Agrees = compareLinks(a.Links, their.URLs)

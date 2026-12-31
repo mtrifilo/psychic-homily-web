@@ -8,9 +8,6 @@ import (
 	"psychic-homily-backend/internal/utils"
 )
 
-// IDKey is the form MusicBrainz ids are compared in.
-func IDKey(id string) string { return strings.ToLower(strings.TrimSpace(id)) }
-
 // HasIDSQL is true for a row of artists a that has a MusicBrainz id.
 const HasIDSQL = "btrim(coalesce(a.musicbrainz_artist_id, '')) <> ''"
 

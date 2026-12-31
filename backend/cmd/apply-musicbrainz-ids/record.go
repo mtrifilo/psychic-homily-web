@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
-	"psychic-homily-backend/internal/services/mbtool"
+	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/utils"
 )
 
@@ -72,7 +72,7 @@ func (r record) validateSaved() error {
 	}
 	artists, ids := map[uint]bool{}, map[string]bool{}
 	for _, c := range r.Changes {
-		if c.ArtistID == 0 || c.After == nil || !utils.IsValidMBID(*c.After) || *c.After != mbtool.IDKey(*c.After) {
+		if c.ArtistID == 0 || c.After == nil || !utils.IsValidMBID(*c.After) || *c.After != mbdump.IDKey(*c.After) {
 			return fmt.Errorf("artist %d has no well-formed saved id", c.ArtistID)
 		}
 		if c.Before != nil && strings.TrimSpace(*c.Before) != "" {

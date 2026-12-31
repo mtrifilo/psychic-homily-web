@@ -55,7 +55,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/joho/godotenv"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
@@ -117,7 +116,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := loadNamedEnv(opts.envFile); err != nil {
+	if err := mbtool.LoadNamedEnv(opts.envFile, config.EnvDatabaseURL, config.EnvEnvironment); err != nil {
 		log.Fatal(err)
 	}
 	cfg, err := config.Load()
@@ -136,23 +135,6 @@ func main() {
 	if err := run(ctx, db.GetDB(), os.Getenv(config.EnvEnvironment), opts, os.Stdout); err != nil {
 		log.Fatal(err)
 	}
-}
-
-// loadNamedEnv makes the --env file decide the database and the name of its
-// environment, over values already exported in the shell. A file that sets only
-// one of them is refused, since the other could then name another place.
-func loadNamedEnv(envFile string) error {
-	values, err := godotenv.Read(envFile)
-	if err != nil {
-		// The parser's error quotes the line, which may hold a secret.
-		return fmt.Errorf("env file %s could not be read or parsed", envFile)
-	}
-	for _, key := range []string{config.EnvDatabaseURL, config.EnvEnvironment} {
-		if strings.TrimSpace(values[key]) == "" {
-			return fmt.Errorf("env file %s sets no %s; it must name the database and its environment", envFile, key)
-		}
-	}
-	return godotenv.Overload(envFile)
 }
 
 // source is what a run plans from: a report to save, or a save to undo.

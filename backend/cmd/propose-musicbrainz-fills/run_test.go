@@ -61,10 +61,8 @@ func (s *RunSuite) TearDownTest() {
 	s.testDB.Cleanup()
 }
 
-func ptr[T any](v T) *T { return &v }
-
 func (s *RunSuite) artist(name, mbid string, change func(*catalogm.Artist)) uint {
-	a := catalogm.Artist{Name: name, Slug: ptr(name + "-slug")}
+	a := catalogm.Artist{Name: name, Slug: testutil.Ptr(name + "-slug")}
 	if mbid != "" {
 		a.MusicBrainzArtistID = &mbid
 	}
@@ -104,9 +102,9 @@ func (s *RunSuite) TestRun() {
 	})
 	approved := catalogm.ShowStatusApproved
 	comet := s.artist("Comet", cometID, nil)
-	star := s.artist("Star", starID, func(a *catalogm.Artist) { a.City, a.State = ptr("Austin"), ptr("TX") })
-	moon := s.artist("Moon", moonID, func(a *catalogm.Artist) { a.Social.Bandcamp = ptr("https://othermoon.bandcamp.com") })
-	sun := s.artist("Sun", strings.ToUpper(sunID), func(a *catalogm.Artist) { a.Social.Facebook = ptr("sun") })
+	star := s.artist("Star", starID, func(a *catalogm.Artist) { a.City, a.State = testutil.Ptr("Austin"), testutil.Ptr("TX") })
+	moon := s.artist("Moon", moonID, func(a *catalogm.Artist) { a.Social.Bandcamp = testutil.Ptr("https://othermoon.bandcamp.com") })
+	sun := s.artist("Sun", strings.ToUpper(sunID), func(a *catalogm.Artist) { a.Social.Facebook = testutil.Ptr("sun") })
 	twin := s.artist("Twin", twinID, nil)
 	other := s.artist("Other Twin", twinID, nil)
 	gone := s.artist("Gone", goneID, nil)
@@ -191,8 +189,6 @@ func (s *RunSuite) TestRun() {
 	s.ErrorContains(run(context.Background(), s.readOnly, "test", opts, &printed), "already exists")
 }
 
-func (s *RunSuite) TestLoadArtists_RefusesASessionThatCanWrite() {
-	_, err := loadArtists(s.db)
-	s.ErrorContains(err, "not read-only")
-	s.Error(s.readOnly.Exec(`UPDATE artists SET name = name`).Error, "the server refuses a write in the command's session")
+func (s *RunSuite) TestTheCommandsSessionCannotWrite() {
+	s.ErrorContains(s.readOnly.Exec(`UPDATE artists SET name = name`).Error, "read-only transaction")
 }

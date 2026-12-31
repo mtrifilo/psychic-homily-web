@@ -2,7 +2,6 @@ package main
 
 import (
 	"io"
-	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
@@ -83,27 +82,13 @@ func kinds(es []evidence) []string {
 	return mbtool.SortedKeys(set)
 }
 
-// drawSample takes half of the sample from tier 1 and half from tier 2, so each
-// gets an error rate of its own. A tier too small for its half leaves the rest
-// to the other. The draw does not depend on the order of the shows.
+// drawSample takes half of the sample from tier 1 and half from tier 2.
 func drawSample(entries []entry, size int) sample {
-	s := sample{Seed: sampleSeed, Entries: []sampledEntry{}}
-	random := rand.New(rand.NewPCG(sampleSeed, 0))
-	draw := func(tier int) []entry {
-		var pool []entry
-		for _, e := range entries {
-			if e.Tier == tier {
-				pool = append(pool, e)
-			}
-		}
-		slices.SortFunc(pool, func(a, b entry) int { return int(a.ArtistID) - int(b.ArtistID) })
-		random.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
-		return pool
+	ofTier := func(tier int) []entry {
+		return slices.DeleteFunc(slices.Clone(entries), func(e entry) bool { return e.Tier != tier })
 	}
-	first, second := draw(tierLink), draw(tierFact)
-	fromFirst := min(len(first), max(size/2, size-len(second)))
-	fromSecond := min(len(second), size-fromFirst)
-	for _, e := range slices.Concat(first[:fromFirst], second[:fromSecond]) {
+	s := sample{Seed: sampleSeed, Entries: []sampledEntry{}}
+	for _, e := range mbtool.DrawSample(ofTier(tierLink), ofTier(tierFact), func(e entry) uint { return e.ArtistID }, sampleSeed, size) {
 		s.Entries = append(s.Entries, sampledEntry{Entry: e})
 	}
 	return s
