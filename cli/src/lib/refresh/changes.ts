@@ -6,7 +6,7 @@
 import { isValidSetType } from "../setType";
 import { settledActProblem, isSettled, type SettledAct } from "../settledAct";
 import { parseClockTime } from "../showTimes";
-import { nightMarksProblem, textOnlyProblem, type TextOnlyMark } from "../textActs";
+import { nightMarksProblem, textOnlyProblem, textOnlyTwin, type TextOnlyMark } from "../textActs";
 import { isId, isObject, parseJSON, unknownKey } from "./json";
 
 /** An act to put on a bill: a settled artist, or a name marked text_only. */
@@ -81,6 +81,8 @@ function changeProblem(change: unknown): string | null {
       if (!act.text_only && !isSettled(act)) return `"${act.name}" needs the stored artist's id, "new": true or "text_only": true`;
       if (act.set_type !== undefined && !(typeof act.set_type === "string" && isValidSetType(act.set_type))) return `"${act.name}": set_type is not a bill role`;
     }
+    const twin = textOnlyTwin(change.add_artists);
+    if (twin) return twin;
   }
   return null;
 }

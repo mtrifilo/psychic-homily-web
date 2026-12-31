@@ -92,7 +92,9 @@ function nightEdits(show: ShowRow, change: ShowChange): NightEdits | null {
   });
   const edits: NightEdits = { names };
   if (change.is_party_night !== undefined && change.is_party_night !== (show.is_party_night ?? false)) edits.is_party_night = change.is_party_night;
-  if (change.night_kind !== undefined && change.night_kind !== show.night_kind) edits.night_kind = change.night_kind;
+  // The site stores it without the space around it.
+  const kind = change.night_kind?.trim();
+  if (kind !== undefined && kind !== show.night_kind) edits.night_kind = kind;
   return edits.names.length > 0 || marksNight(edits) ? edits : null;
 }
 
@@ -118,7 +120,7 @@ async function applyNight(client: APIClient, show: ShowRow, { names, ...marks }:
     const stored = pages.get(act.name) ?? [];
     if (stored.length > 0) display.warn(`  ${printable(hasArtistPageWarning(act.name, stored))}`);
   }
-  if (marks.is_party_night !== undefined) display.info(`  ${green("PARTY NIGHT")} ${verb}${marks.is_party_night ? "marked: it is then listed in the shows list and on the venue's page only" : "unmarked"}`);
+  if (marks.is_party_night !== undefined) display.info(`  ${green("PARTY NIGHT")} ${verb}${marks.is_party_night ? "marked" : "unmarked"}`);
   if (marks.night_kind !== undefined) display.info(`  ${green("KIND OF NIGHT")} ${verb}set to "${printable(marks.night_kind)}"`);
 }
 
@@ -169,8 +171,10 @@ async function applyChange(client: APIClient, env: EnvironmentConfig, change: Sh
   } else checkStart(show, change);
 
   if (change.add_artists?.length && absent.length === 0 && !night?.names.length) display.info(`  ${gray("SKIP")} the acts are already on the bill`);
+  if ((change.is_party_night ?? show.is_party_night) && (absent.length > 0 || (night?.is_party_night && billed.length > 0))) {
+    display.warn("  with an artist on its bill, the show is listed as a concert, whatever its party mark says");
+  }
   if (absent.length > 0) {
-    if (billed.length === 0 && (change.is_party_night ?? show.is_party_night)) display.warn("  with an artist on its bill, this party night is listed as a concert");
     const results = await addArtistsToShow(String(show.id), absent, env, confirm);
     const failure = results.find((r) => r.action === "error" || r.action === "not_found");
     if (failure) throw new Error(`"${failure.name}" was not added${failure.error ? `: ${failure.error}` : ""}${wrote && confirm ? " (its start or times were written)" : ""}`);

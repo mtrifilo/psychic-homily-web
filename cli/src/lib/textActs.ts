@@ -43,6 +43,16 @@ export function textOnlyProblem(act: Record<string, unknown>): string | null {
   return extra ? `${extra} says something about an artist, and a text-only name is none: leave out one of the two` : null;
 }
 
+/**
+ * A name that is on one bill as text and once more, said as a problem, or null.
+ * The API keeps the artist and drops the text, or refuses two texts.
+ */
+export function textOnlyTwin(acts: Record<string, unknown>[]): string | null {
+  const nameOf = (act: Record<string, unknown>) => (typeof act.name === "string" ? act.name : "");
+  const twin = acts.find((act, index) => act.text_only === true && nameKey(nameOf(act)) !== "" && acts.some((other, at) => at !== index && sameArtistName(nameOf(other), nameOf(act))));
+  return twin ? `"${nameOf(twin).slice(0, 60)}" is on the bill twice, once as text only` : null;
+}
+
 /** What is wrong with the marks a reviewer puts on a night, or null. */
 export function nightMarksProblem({ is_party_night: party, night_kind: kind }: Record<string, unknown>): string | null {
   if (party !== undefined && typeof party !== "boolean") return "is_party_night must be true or false";

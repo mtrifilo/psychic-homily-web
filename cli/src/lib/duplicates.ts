@@ -791,6 +791,8 @@ export interface ShowDuplicateResult {
   isDuplicate: boolean;
   existingShowId?: number;
   existingShowSlug?: string;
+  /** True when no artist matched and sameTitledNight did. */
+  byTitle?: boolean;
   /** For a show that is no duplicate: shows of that night here that may still be it, by a similar title or a text-only name. */
   possible?: string[];
 }
@@ -978,6 +980,7 @@ export async function checkShowDuplicate(
         isDuplicate: true,
         existingShowId: show.id,
         existingShowSlug: show.slug,
+        ...(artistIdOverlap || artistNameOverlap ? {} : { byTitle: true }),
       };
     }
 

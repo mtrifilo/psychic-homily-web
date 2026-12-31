@@ -926,7 +926,7 @@ export async function submitShows(
   let backfillFailed = 0;
   if (duplicateCount > 0) {
     for (const plan of duplicatePlans) {
-      const label = plan.input.title || `${plan.input.event_date} show`;
+      const label = printable(plan.input.title ?? "") || `${plan.input.event_date} show`;
       const id = plan.duplicate!.existingShowId!;
       display.info(`EXISTING: ${label} (ID: ${id}) — skipping`);
 
@@ -994,7 +994,7 @@ export async function submitShows(
     try {
       const result = await client.post<{ id: number; slug?: string }>("/shows", payload);
       created++;
-      const label = plan.input.title || `${plan.input.event_date} show`;
+      const label = printable(plan.input.title ?? "") || `${plan.input.event_date} show`;
       display.success(`Created: ${label} (ID: ${result.id})`);
       // Apply tags if any
       const parsedTags = TagResolver.parseTags(plan.input.tags as TagInput[] | undefined);
@@ -1006,7 +1006,7 @@ export async function submitShows(
       }
     } catch (err) {
       failed++;
-      const label = plan.input.title || `${plan.input.event_date} show`;
+      const label = printable(plan.input.title ?? "") || `${plan.input.event_date} show`;
       const message = err instanceof Error ? err.message : "Unknown error";
       display.error(`Failed to create ${label}: ${message}`);
       const hint = farFutureRefusalHint(err);
@@ -1220,8 +1220,25 @@ function placeLine(place: { city: string; state: string }): string {
   return [place.city, place.state].filter(Boolean).join(", ");
 }
 
+/** For a show that is already stored: that it was found by its title, and which of the file's marks and names are not written. */
+function previewStoredNight(plan: ShowPlan, stored: ShowDuplicateResult): void {
+  if (stored.byTitle) {
+    const acts = plan.artists.length > 0 ? `. Not added to it: ${plan.artists.map((artist) => artist.name).join(", ")}` : "";
+    display.warn(printable(`Show ${stored.existingShowId} is taken for this one by its title, or by an artist of that name, that night at this venue${acts}`));
+  }
+  const left = [
+    plan.input.is_party_night === true && "is_party_night",
+    plan.input.night_kind?.trim() && "night_kind",
+    ...(plan.textActs ?? []).map((act) => `"${act.name}"`),
+  ].filter(Boolean);
+  if (left.length > 0) {
+    display.warn(printable(`Not written to show ${stored.existingShowId}, which is already stored: ${left.join(", ")}. If it lacks them, use a changes file with ph venue apply`));
+  }
+}
+
 /** Says what kind of show one without an artist is: which of the two it is decides where the site lists it. */
 function previewNight(plan: ShowPlan): void {
+  if (plan.duplicate?.isDuplicate) return previewStoredNight(plan, plan.duplicate);
   const party = plan.input.is_party_night === true;
   const hasArtist = plan.artists.length > 0;
   if (party && hasArtist) {
@@ -1232,9 +1249,6 @@ function previewNight(plan: ShowPlan): void {
     display.kv("Party night", `no: a concert with no artist page, listed by its title. For a party, add "is_party_night": true`);
   }
   if (plan.input.night_kind?.trim()) display.kv("Kind of night", quoteLineValue(plan.input.night_kind.trim()));
-  if (plan.duplicate?.isDuplicate && !hasArtist) {
-    display.info(`Show ${plan.duplicate.existingShowId} has this title, or an artist of this name, that night at this venue`);
-  }
   for (const other of plan.duplicate?.possible ?? []) {
     display.warn(`${printable(other)} is stored that night at this venue and may be this night; check before --confirm`);
   }
@@ -1242,7 +1256,7 @@ function previewNight(plan: ShowPlan): void {
 
 /** Lists the text-only names, and warns about one that has an artist page all the same. */
 function previewTextActs(plan: ShowPlan): void {
-  if (!plan.textActs?.length) return;
+  if (!plan.textActs?.length || plan.duplicate?.isDuplicate) return;
   process.stderr.write(`\n  ${gray("Text only (no artist page is made or linked):")}\n`);
   for (const act of plan.textActs) {
     const place = act.position === undefined ? "" : dim(` [place ${act.position + 1} on the bill]`);
@@ -1259,12 +1273,12 @@ function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void
     if (!plan.valid) {
       display.header(`Show${idx}: ${plan.lookupFailed ? "ERROR" : "INVALID"}`);
       for (const err of plan.errors) {
-        display.error(err);
+        display.error(printable(err));
       }
       continue;
     }
 
-    const label = plan.input.title || `${plan.input.event_date} in ${placeLine(plan.input)}`;
+    const label = printable(plan.input.title ?? "") || `${plan.input.event_date} in ${placeLine(plan.input)}`;
     const dupTag = plan.duplicate?.isDuplicate
       ? ` ${green(`DUPLICATE (ID: ${plan.duplicate.existingShowId})`)}`
       : "";

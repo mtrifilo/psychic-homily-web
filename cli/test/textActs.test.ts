@@ -148,12 +148,13 @@ describe("what a file is refused for, before any request", () => {
     ["a title and no artists key", { title: "Emo Night" }, '"artists": []'],
     ["the API's own key", { title: "Emo Night", artists: [], text_acts: [] }, "in artists, in bill order"],
     ["a mark that is not true or false", { artists: [{ name: "DJ Example", text_only: "yes" }] }, "invalid text_only"],
-    ["a party mark that is not true or false", { title: "Emo Night", artists: [], is_party_night: "yes" }, "is_party_night: must be true or false"],
+    ["a party mark that is not true or false", { title: "Emo Night", artists: [], is_party_night: "yes" }, "is_party_night must be true or false"],
     ["a kind on an artist", { artists: [{ name: "DJ Example", act_kind: "DJ" }] }, "Only a text-only name has a kind"],
     ["a text-only name with an id", { title: "Emo Night", artists: [{ name: "DJ Example", text_only: true, id: 4 }] }, "leave out one of the two"],
     ["a text-only name with a role", { title: "Emo Night", artists: [{ name: "DJ Example", text_only: true, set_type: "dj" }] }, "leave out one of the two"],
     ["a name on the bill as both", { artists: [{ name: "Moon Owls" }, { name: "MOON OWLS", text_only: true }] }, "is on the bill twice"],
-    ["a kind of night over the limit", { title: "Emo Night", artists: [], night_kind: "x".repeat(256) }, "the limit is 255"],
+    ["a blank kind of night", { title: "Emo Night", artists: [], night_kind: " " }, "leave it out when it states none"],
+    ["a kind of night over the limit", { title: "Emo Night", artists: [], night_kind: "x".repeat(256) }, "at most 255 characters"],
   ])("%s", async (_what: string, more: object, message: string) => {
     expect(await batch([show(more)])).toMatchObject({ totalCreated: 0, totalErrors: 1 });
     expect(printed).toContain(message);
@@ -191,6 +192,23 @@ describe("an artist-less show and the shows stored that night", () => {
   test("an act stored as text only on that night is pointed out when the file bills it as an artist", async () => {
     stored = [{ id: 50, title: "A Night of Songs", venues: [HALL], artists: [], text_acts: [{ name: "Moon Owls", position: 0 }] }];
     expect(await run({ artists: [{ name: "Moon Owls" }] })).toEqual({ isDuplicate: false, possible: ["show 50 (A Night of Songs, Moon Owls)"] });
+  });
+
+  test("the preview of a stored night says what is not written, and that the title matched", async () => {
+    stored = [{ id: 50, title: "Emo Night", venues: [HALL], artists: [] }];
+    await run({ title: "Emo Night", is_party_night: true, night_kind: "dance party", artists: [{ name: "Moon Owls" }, { name: "DJ Example", text_only: true }] });
+    expect(printed).toContain("Show 50 is taken for this one by its title");
+    expect(printed).toContain("Not added to it: Moon Owls");
+    expect(printed).toContain('Not written to show 50, which is already stored: is_party_night, night_kind, "DJ Example"');
+    expect(printed).not.toContain("Party night");
+    expect(printed).not.toContain("TEXT ONLY");
+  });
+
+  test("control characters in a title or a refused name do not reach the terminal", async () => {
+    await run({ title: "A\u001b[2KB", artists: [] });
+    await run({ title: "T", artists: [{ name: "DJ\u001b[2K" }, { name: "DJ\u001b[2K", text_only: true }] }).catch(() => {});
+    expect(printed).toContain("is on the bill twice");
+    expect(printed).not.toContain("\u001b[2K");
   });
 
   test("two bills with artists are never one show by their title", () => {

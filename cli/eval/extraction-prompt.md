@@ -214,6 +214,9 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
       item for them. The import then makes no artist page. A person checks for
       released music and takes the mark off when there is some. Such an entry has
       no `set_type` and no `is_headliner`.
+    - Performers on a drag or cabaret show: `text_only` as well, unless the source
+      names their own released music. A person checks each one; the show is left
+      out when none of them has released music.
     - Film or game music in concert with no orchestra or act named: the event's
       name is the `title`, and `artists` is `[]`. It is a concert: no
       `is_party_night`.

@@ -338,7 +338,7 @@ export async function addArtistsToShow(
 
   // This command adds artists. Taking a text-only name for one would make it a page.
   const settledProblem = artists
-    .map((artist) => (artist.text_only ? `"${artist.name}" is text only, and this command adds artists. Use a changes file with ph venue apply` : settledActProblem(artist)))
+    .map((artist) => (artist.text_only ? `"${printable(artist.name)}" is text only, and this command adds artists. Use a changes file with ph venue apply` : settledActProblem(artist)))
     .find((problem) => problem !== null);
   if (settledProblem) {
     display.error(settledProblem);

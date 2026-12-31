@@ -335,7 +335,7 @@ async function planNew(unmatched: Unmatched, context: Context, plan: RefreshPlan
   if (taken && (confirmed || reasons.length === 0)) reasons.push(`ph batch would take it for ${describe(taken)}; if it is a second show, add it on the site and skip it here`);
   // For the same reason a night's second listing of an act cannot follow the first into the batch.
   const twin = plan.newShows.find((n) => n.listing.date === date && sameNight(n.acts.filter((act) => !act.text_only), n.title));
-  if (twin) reasons.push(`it shares an act with the new show "${twin.listing.key}": one show listed twice, or a second show to add on the site?`);
+  if (twin) reasons.push(`it shares ${sharesAct(twin.acts.filter((act) => !act.text_only)) ? "an act" : "its title"} with the new show "${twin.listing.key}": one show listed twice, or a second show to add on the site?`);
 
   if (reasons.length > 0) {
     plan.questions.push({ key: listing.key, date, text, reasons: [...new Set(reasons)] });
@@ -421,6 +421,12 @@ async function planStored(match: Match, context: Context, plan: RefreshPlan): Pr
     if (added.length > 0 && reasons.length === 0) change.add_artists = added;
     for (const artist of show.artists) {
       if (isTextOnly(artist.name, decisions)) notes.push(`"${artist.name}" is text only by the decisions file, and artist #${artist.id} is on the show's bill`);
+    }
+    for (const { name, kind } of show.text_acts ?? []) {
+      const answer = decisions.artists.get(nameKey(name))?.answer;
+      if (typeof answer === "object" && answer.act_kind && answer.act_kind !== kind) {
+        notes.push(`"${name}" is "${answer.act_kind}" by the decisions file, and the show says ${kind ? `"${kind}"` : "nothing"}: change it on the site`);
+      }
     }
     notes.push(...markNight(change, match, decisions));
   } else {

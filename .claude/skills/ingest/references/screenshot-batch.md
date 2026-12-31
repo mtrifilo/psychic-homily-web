@@ -135,7 +135,7 @@ before the confirm; a name alone does not tell.
 | The same night with an act that has released music | the act as a normal artist; the night's name stays the `title`, and the show is a concert |
 | A tribute or cover band with no released music of its own | a `text_only` name, and a `title`, without `is_party_night` |
 | Film or game music in concert, no orchestra named | the event's name as `title`, `"artists": []`, without `is_party_night` |
-| Drag or cabaret by a performer who has released their own music | a normal artist: it counts as a concert |
+| Drag or cabaret by a performer who has released their own music | a normal artist: it counts as a concert. With no such performer, leave it out |
 | Stand-up comedy | nothing: leave it out |
 
 ```json
@@ -145,6 +145,7 @@ before the confirm; a name alone does not tell.
  "venues": [{"name": "Valley Bar", "city": "Phoenix", "state": "AZ"}]}
 ```
 
+- **A venue's own page may say to leave some of these out** (its parties, tributes or film concerts): follow it for that venue.
 - **The party's name is the `title`, never an act.** `artists` holds only people
   who perform, in bill order, text-only names in their place among the others.
   Write `"artists": []` when nobody is named; without the key the show is refused.

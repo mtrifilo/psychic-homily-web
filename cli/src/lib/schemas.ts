@@ -2,8 +2,7 @@ import type { EntityType } from "./types";
 import { settledActProblem } from "./settledAct";
 import { isValidSetType, SET_TYPE_VOCABULARY_CSV } from "./setType";
 import { readEventDate } from "./showTimes";
-import { TEXT_ACT_MAX_LENGTH } from "./festivalLineup";
-import { ARTIST_OR_TITLE, textOnlyProblem } from "./textActs";
+import { ARTIST_OR_TITLE, nightMarksProblem, textOnlyProblem, textOnlyTwin } from "./textActs";
 
 /**
  * The most characters `state` holds on shows, venues and artists: the columns
@@ -55,7 +54,6 @@ export const SHOW_LIMITS = {
   age_requirement: { bytes: 50 },
   description: { bytes: 5000 },
   ticket_url: { bytes: 500 },
-  night_kind: TEXT_ACT_MAX_LENGTH,
 };
 export const SHOW_ARTIST_LIMITS = { name: { bytes: 255 } };
 export const SHOW_VENUE_LIMITS = { name: { bytes: 255 }, city: 255, state: STATE_MAX_LENGTH, address: 500 };
@@ -238,26 +236,20 @@ function checkShowIsNamed(d: Record<string, unknown>, errors: ValidationError[])
 
 /**
  * Refuses marks that would be read as something else: the API's own key for
- * text-only names, which ph does not read, a mark that is not true or false,
- * and one name on the bill as text and once more, of which the API keeps one
+ * text-only names, which ph does not read, a mark that does not read, and one name on the bill as text and once more, of which the API keeps one
  * or none.
  */
 function checkTextOnlyNames(d: Record<string, unknown>, errors: ValidationError[]): void {
   if (d.text_acts !== undefined) {
     errors.push({ field: "text_acts", message: 'put these names in artists, in bill order, each with "text_only": true' });
   }
-  if (d.is_party_night !== undefined && typeof d.is_party_night !== "boolean") {
-    errors.push({ field: "is_party_night", message: `must be true or false, got ${JSON.stringify(d.is_party_night)}` });
-  }
   const acts = listOfObjects(d.artists);
-  const key = (act: Record<string, unknown>) => String(act.name ?? "").trim().toLowerCase();
   for (const [index, act] of acts) {
     const problem = textOnlyProblem(act);
     if (problem) errors.push({ field: `artists[${index}]`, message: problem });
-    if (act.text_only === true && acts.some(([other, twin]) => other !== index && key(twin) === key(act))) {
-      errors.push({ field: `artists[${index}]`, message: `"${String(act.name).slice(0, 60)}" is on the bill twice, once as text only` });
-    }
   }
+  const twin = textOnlyTwin(acts.map(([, act]) => act));
+  if (twin) errors.push({ field: "artists", message: twin });
 }
 
 /** Validate show data. Required: event_date, city, state, 1 venue, and an artist or a title. */
@@ -280,6 +272,8 @@ export function validateShow(data: unknown): ValidationResult {
   checkTextLimits(d, SHOW_LIMITS, errors);
   checkShowIsNamed(d, errors);
   checkTextOnlyNames(d, errors);
+  const marks = nightMarksProblem(d);
+  if (marks) errors.push({ field: "night", message: marks });
   for (const field of ["price", "door_price"]) {
     const price = d[field];
     if (price === undefined || price === null) continue;
