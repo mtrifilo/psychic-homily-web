@@ -11,6 +11,7 @@ import (
 	"psychic-homily-backend/internal/services/geo"
 	"psychic-homily-backend/internal/services/mbtool"
 	"psychic-homily-backend/internal/services/shared"
+	"psychic-homily-backend/internal/utils"
 )
 
 // correction is one stored value that a person found wrong, with the right one.
@@ -115,10 +116,16 @@ func (c correction) check() error {
 	case "city":
 		return fills.CheckPlace(fills.Place{City: c.After})
 	case "state":
+		if code, isName := utils.StateNameToAbbrev(c.After); isName && code != c.After {
+			return fmt.Errorf("we store the state %q as %s", c.After, code)
+		}
 		return fills.CheckPlace(fills.Place{State: c.After})
 	case "country":
-		if _, known := geo.CountryToISO(c.After); !known {
+		iso, _ := geo.CountryToISO(c.After)
+		if name, known := geo.CanonicalCountryName(iso); !known {
 			return fmt.Errorf("our list of countries does not have %q", c.After)
+		} else if name != c.After {
+			return fmt.Errorf("we store the country %q as %q", c.After, name)
 		}
 		return fills.CheckPlace(fills.Place{Country: c.After})
 	}
@@ -146,6 +153,8 @@ func planCorrections(replacements []replacement, now stored) plan {
 			s.Reason = skipSaved
 		case !r.stillStored(before):
 			s.Reason, s.Detail = skipNotJudged, before.String()
+		case r.leavesState(before):
+			s.Reason, s.Detail = skipOldState, before.String()
 		default:
 			if other := now.otherHolding(r.account, r.artistID); other != nil && r.field != placeField {
 				s.Reason, s.Detail = skipInUse, fmt.Sprintf("%s: %s", after, other.describe())
@@ -155,9 +164,22 @@ func planCorrections(replacements []replacement, now stored) plan {
 			p.Skips = append(p.Skips, s)
 			continue
 		}
-		p.Changes = append(p.Changes, change{ArtistID: r.artistID, Name: r.name, Field: r.field, Before: before, After: after})
+		c := change{ArtistID: r.artistID, Name: r.name, Field: r.field, Before: before, After: after}
+		for _, other := range now.holdingReplaced(c) {
+			c.AlsoHeldBy = append(c.AlsoHeldBy, other.ID)
+		}
+		p.Changes = append(p.Changes, c)
 	}
 	return p
+}
+
+// leavesState reports whether the country is replaced while a state is stored
+// that the list does not name. It is one of the old country, and we would read
+// the country, and the metro, from it.
+func (r replacement) leavesState(stored values) bool {
+	_, country := r.after["country"]
+	_, state := r.after["state"]
+	return country && !state && strings.TrimSpace(shared.DerefOrEmpty(stored["state"])) != ""
 }
 
 // on gives the field's columns with the new values among the stored ones, and

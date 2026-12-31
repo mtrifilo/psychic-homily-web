@@ -39,6 +39,9 @@ type change struct {
 	Field    string `json:"field"`
 	Before   values `json:"before"`
 	After    values `json:"after"`
+	// AlsoHeldBy are other artists that had the replaced link too, so that an undo
+	// can tell them from one that has it since.
+	AlsoHeldBy []uint `json:"also_held_by,omitempty"`
 }
 
 // The reasons for a skip, in the order they are printed.
@@ -52,12 +55,13 @@ const (
 	skipFilled       = "it has another value now"
 	skipInUse        = "another of our artists has the link"
 	skipNotJudged    = "it no longer has the value that the list gives as the one before"
+	skipOldState     = "the list replaces the country, and does not name the state that is stored"
 	skipRemoved      = "somebody removed a value there by an edit"
 	skipChanged      = "it was changed since the save, and stays"
 	skipEmpty        = "it is empty now"
 )
 
-var skipReasons = []string{skipGone, skipRenamed, skipID, skipSharedID, skipContradicted, skipFilled, skipNotJudged, skipInUse, skipRemoved, skipChanged, skipEmpty, skipSaved}
+var skipReasons = []string{skipGone, skipRenamed, skipID, skipSharedID, skipContradicted, skipFilled, skipNotJudged, skipOldState, skipInUse, skipRemoved, skipChanged, skipEmpty, skipSaved}
 
 // skip is a value the source names that is not written.
 type skip struct {
@@ -324,8 +328,9 @@ func planUndo(saved []change, now stored) plan {
 		s := skip{ArtistID: c.ArtistID, Name: c.Name, Field: c.Field}
 		switch {
 		case exists && before.same(c.After):
-			if other := now.holdingReplaced(c); other != nil {
-				s.Reason, s.Detail = skipInUse, fmt.Sprintf("%s: %s", c.Before, other.describe())
+			held := slices.DeleteFunc(now.holdingReplaced(c), func(a *storedArtist) bool { return slices.Contains(c.AlsoHeldBy, a.ID) })
+			if len(held) > 0 {
+				s.Reason, s.Detail = skipInUse, fmt.Sprintf("%s: %s", c.Before, held[0].describe())
 				break
 			}
 			p.Changes = append(p.Changes, change{ArtistID: c.ArtistID, Name: artist.Name, Field: c.Field, Before: before, After: c.Before})

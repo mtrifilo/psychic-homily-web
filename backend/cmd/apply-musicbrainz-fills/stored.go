@@ -72,18 +72,25 @@ func (s stored) otherHolding(page mbtool.Account, artistID uint) *storedArtist {
 	return nil
 }
 
-// holdingReplaced gives another artist that now has the link that a correction
-// replaced, or nil. It may have been the right one for it all along.
-func (s stored) holdingReplaced(c change) *storedArtist {
+// holdingReplaced lists the other artists that have the link that a change
+// replaces.
+func (s stored) holdingReplaced(c change) []*storedArtist {
 	if c.Field == placeField {
 		return nil
 	}
+	var others []*storedArtist
 	for _, column := range mbtool.LinkColumns(socialOf(c.Before)) {
-		if page, ok := fills.PageAccount(column.URL); ok && column.URL != "" {
-			return s.otherHolding(page, c.ArtistID)
+		page, ok := fills.PageAccount(column.URL)
+		if !ok {
+			continue
+		}
+		for _, a := range s.holdingPage[page] {
+			if a.ID != c.ArtistID {
+				others = append(others, a)
+			}
 		}
 	}
-	return nil
+	return others
 }
 
 func socialOf(v values) catalogm.Social {

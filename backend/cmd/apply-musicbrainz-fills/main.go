@@ -40,9 +40,10 @@
 // field, "city", "state" or "country", before is null for an empty value, and part
 // is a group to count by. A value is replaced only while the artist has that name
 // and the value is still the one before. What is listed of one artist's place goes
-// together or not at all. A link that another of our artists has is refused. No
-// report and no download is read. An album player and a photo that came from the
-// old link stay; the dry run names those artists.
+// together or not at all, and what is not listed of it stays as it is stored now.
+// A new country needs the state too where one is stored. A link that another of our
+// artists has is refused. No report and no download is read. An album player and a
+// photo that came from the old link stay; the dry run names those artists.
 //
 // The undo puts back what was there, only where the value is still the one saved. It leaves what
 // a job made from that value, such as a photo or a city.
@@ -106,6 +107,7 @@ import (
 	"psychic-homily-backend/db"
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 type options struct {
@@ -292,6 +294,15 @@ func openCorrections(path string) (source, error) {
 	for _, part := range mbtool.SortedKeys(parts) {
 		fmt.Fprintf(&b, "  %6d  %q\n", parts[part], part)
 	}
+	var inPart []string
+	for _, r := range replacements {
+		if r.field == placeField && len(r.after) < len(placeParts) {
+			inPart = append(inPart, fmt.Sprint(r.artistID))
+		}
+	}
+	if len(inPart) > 0 {
+		fmt.Fprintf(&b, "Places of which the list names a part, so that the rest stays as it is stored now; read the whole below: artists %s\n", strings.Join(inPart, ", "))
+	}
 	return source{title: "corrections", intro: b.String(), list: true, plan: func(now stored) plan { return planCorrections(replacements, now) }}, nil
 }
 
@@ -363,7 +374,14 @@ func printPlan(out *bytes.Buffer, p plan, list bool) {
 	}
 	if list {
 		for _, c := range p.Changes {
-			fmt.Fprintf(out, "  artist %d %q, %s: %s -> %s\n", c.ArtistID, c.Name, c.Field, c.Before, c.After)
+			fmt.Fprintf(out, "  artist %d %q, %s: %s -> %s", c.ArtistID, c.Name, c.Field, c.Before, c.After)
+			if was, is := shared.DerefOrEmpty(c.Before["metro"]), shared.DerefOrEmpty(c.After["metro"]); was != is {
+				fmt.Fprintf(out, ", metro %q -> %q", was, is)
+			}
+			if len(c.AlsoHeldBy) > 0 && p.Kind == mbtool.KindCorrect {
+				fmt.Fprintf(out, " (the old link is also at %d)", c.AlsoHeldBy)
+			}
+			fmt.Fprintln(out)
 		}
 	}
 	fmt.Fprintf(out, "\nSkipped now: %d values\n", len(p.Skips))

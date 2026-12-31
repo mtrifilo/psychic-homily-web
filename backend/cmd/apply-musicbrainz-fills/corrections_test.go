@@ -34,6 +34,8 @@ func TestReadCorrections_Refuses(t *testing.T) {
 		"Instagram":                          with(func(c *correction) { c.After = "https://example.com/sun" }),
 		"too long to store":                  with(func(c *correction) { c.Field, c.After = "state", "Ile-de-France" }),
 		`does not have "Atlantis"`:           with(func(c *correction) { c.Field, c.After = "country", "Atlantis" }),
+		`"Illinois" as IL`:                   with(func(c *correction) { c.Field, c.After = "state", "Illinois" }),
+		`"CA" as "Canada"`:                   with(func(c *correction) { c.Field, c.After = "country", "CA" }),
 		"it is there twice":                  {good, good},
 		`names the artist "Sun", not "Moon"`: {good, {ArtistID: 1, Name: "Moon", Field: "city", After: "Chicago"}},
 		"artist 1 would get the same link":   {good, {ArtistID: 2, Name: "Moon", Field: "instagram", After: "https://www.instagram.com/SUN"}},
@@ -62,6 +64,10 @@ func (s *ApplySuite) TestCorrections() {
 	taker, holder := s.artist("Taker", "", link("wrong3")), s.artist("Holder", "", func(a *catalogm.Artist) { a.Social.Instagram = ptr("@TAKEN") })
 	done := s.artist("Done", "", link("right"))
 	wasEmpty := s.artist("Was Empty", "", link("filledsince"))
+	cambridge := s.artist("Cambridge", "", place(ptr("Cambridge"), ptr("MA"), ptr("United States")))
+	sharer := s.artist("Sharer", "", func(a *catalogm.Artist) {
+		a.Social.Spotify = ptr("https://open.spotify.com/artist/AAAAAAAAAAAAAAAAAAAAAA")
+	})
 	bystander := s.artist("Bystander", "", link("bystander"))
 
 	entry := func(artist uint, name, field string, before *string, after string) correction {
@@ -80,16 +86,18 @@ func (s *ApplySuite) TestCorrections() {
 		entry(taker, "Taker", "instagram", insta("wrong3"), *insta("taken")),
 		entry(done, "Done", "instagram", insta("wrong4"), *insta("right")),
 		entry(wasEmpty, "Was Empty", "instagram", nil, *insta("right5")),
+		entry(cambridge, "Cambridge", "country", ptr("United States"), "United Kingdom"),
 		entry(999999, "Gone", "instagram", insta("wrong6"), *insta("right6")),
 	}
 	before := s.all()
 	opts := options{correctionsPath: writeJSON(s.T(), list)}
 	out, digest := s.dryRun(opts)
-	s.True(strings.HasPrefix(digest, "correct3-skip7-"), digest)
+	s.True(strings.HasPrefix(digest, "correct3-skip8-"), digest)
 	for _, want := range []string{
-		"our artists: corrections (DRY RUN)", "13 entries, 10 changes with each place as one\n      13  \"fix\"\n", "To replace: 3 values of 2 artists\n",
+		"our artists: corrections (DRY RUN)", "14 entries, 11 changes with each place as one\n      14  \"fix\"\n", fmt.Sprintf("read the whole below: artists %d, %d\n", moved, cambridge), "To replace: 3 values of 2 artists\n",
 		`"Both", bandcamp: "https://wrong.bandcamp.com" -> "https://right.bandcamp.com"`,
-		`"Moved", place: "Chicago, United Kingdom" -> "Chicago, IL, United States"`,
+		`"Moved", place: "Chicago, United Kingdom" -> "Chicago, IL, United States", metro "" -> "16980"`,
+		fmt.Sprintf("(the old link is also at [%d])", sharer), skipOldState + ": 1\n",
 		skipNotJudged + ": 3\n", `"Half Changed", place ("Tokyo, Germany")`, `"Edited", instagram ("https://www.instagram.com/byhand")`, `"Was Empty", instagram`,
 		skipRenamed + ": 1\n", skipGone + ": 1\n", skipSaved + ": 1\n",
 		skipInUse + ": 1\n", fmt.Sprintf(`"Taker", instagram ("https://www.instagram.com/taken": artist %d, "Holder")`, holder),
@@ -110,11 +118,11 @@ func (s *ApplySuite) TestCorrections() {
 	a = s.get(moved)
 	s.Equal([]string{"Chicago", "IL", "United States", "16980"}, []string{*a.City, *a.State, *a.Country, *a.Metro})
 	after := s.all()
-	for _, id := range []uint{halfChanged, edited, renamed, taker, holder, done, wasEmpty, bystander} {
+	for _, id := range []uint{halfChanged, edited, renamed, taker, holder, done, wasEmpty, bystander, cambridge, sharer} {
 		s.Equal(before[id], after[id])
 	}
 	_, again := s.dryRun(options{correctionsPath: opts.correctionsPath})
-	s.True(strings.HasPrefix(again, "correct0-skip10-"), again)
+	s.True(strings.HasPrefix(again, "correct0-skip11-"), again)
 
 	// The old link may since have gone to the artist it belongs to.
 	owner := s.artist("Owner", "", func(a *catalogm.Artist) { a.Social.Bandcamp = ptr("https://wrong.bandcamp.com") })
