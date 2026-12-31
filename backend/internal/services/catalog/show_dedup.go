@@ -648,6 +648,14 @@ func MergeDuplicateShow(tx *gorm.DB, winnerID, loserID uint, summary *ShowDedupS
 	}
 	summary.RevisionsMoved += revisionsMoved
 
+	// Before repointEntityRefs, which would keep both rows.
+	filterRowsDropped, err := dropRepeatedFilterBellRows(tx, winnerID, loserID)
+	if err != nil {
+		return err
+	}
+	logDroppedEntityRefs(entityTypeShow, winnerID, loserID,
+		map[string]int64{"notification_log (filter bell rows)": filterRowsDropped})
+
 	// Everything with a polymorphic (entity_type, entity_id) reference, from the
 	// inventory the venue and artist merges read. This replaced two hand-written
 	// loops that between them covered ten of the seventeen tables:

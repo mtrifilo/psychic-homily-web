@@ -196,8 +196,9 @@ func (s *NotificationFilterService) accrueVenueShowAlerts(show *catalogm.Show, s
 		// duplicate: unpublish a show and re-approve it tomorrow and
 		// MatchAndNotify runs again, accrues under a new alert_day, claims under a
 		// new alert_bucket, and mails the follower a second time about the same
-		// show. Nothing else would catch it — venue alerts key on the VENUE, so
-		// they are invisible to the show-keyed cross-system dedup by design.
+		// show. The flush's own dedup is no substitute: it stops a repeated email,
+		// but not a repeated bell entry, and it no longer finds the first alert
+		// once the show has moved to another venue.
 		//
 		// The NOT EXISTS is what closes that, and the ON CONFLICT stays for the
 		// same-day race the guard cannot see (two concurrent MatchAndNotify runs
@@ -239,8 +240,9 @@ type venueAlertShow struct {
 	ArtistText  string
 	// EditedAfterAccrual marks a member whose show row was written after we
 	// decided to announce it. Such a member still counts, still claims its in-app
-	// row and still renders in the inbox; it is left out of the EMAIL only. See
-	// where it is set for the argument.
+	// row and still renders in the inbox; it is left out of the EMAIL only, and an
+	// email lane with nothing else in it is never claimed. See where it is set for
+	// the argument.
 	EditedAfterAccrual bool
 }
 
@@ -282,13 +284,19 @@ type venueAlertRecipient struct {
 // delivers reports whether this recipient has anything to receive.
 func (r venueAlertRecipient) delivers() bool { return r.inApp || r.email }
 
-// toldAbout says how another system already told a user about a show. The zero
-// value settles both lanes.
+// toldAbout says how a user has already been told about a show. The zero value
+// means they have not been.
 type toldAbout struct {
-	// bellOnly marks a show that only a scene follow has announced and no venue
-	// email has listed (bellOnlyShowRow). The scene follow never sends mail, so it
-	// must not cancel an email the user switched on.
-	bellOnly bool
+	// told means a filter, artist or scene row exists for the show
+	// (notifiedAboutShow). It settles the bell, also when the row is an email the
+	// bell does not show.
+	told bool
+	// emailed means an email told them, a venue alert's included. Nothing else
+	// may cancel an email the user switched on.
+	emailed bool
+	// inVenueBell means their in-app venue alert lists the show. Only the filter
+	// pass defers to it.
+	inVenueBell bool
 }
 
 // FlushVenueShowAlerts resolves and delivers every batch that has gone quiet,
@@ -821,20 +829,15 @@ func (s *NotificationFilterService) alertPrefsForUserIDs(userIDs []uint) (map[ui
 // hear about the other eight; suppressing the whole batch would lose eight
 // announcements to one overlap, and suppressing nothing would repeat the one.
 //
-// This relationship is deliberately ONE-DIRECTIONAL: venue alerts READ
-// notifiedAboutShow but never appear in it, because their entity_id is a VENUE
-// id and the predicate compares entity_id against show ids. That is also why
-// NotificationEntityVenueShowAlert must never join showAlertEntityTypes.
+// Venue alerts are read by their own query because notifiedAboutShow cannot name
+// them: their entity_id is a VENUE id, and the predicate compares entity_id
+// against show ids. That is also why NotificationEntityVenueShowAlert must never
+// join showAlertEntityTypes.
 //
-// The one direction is the useful one because the flush runs in its own
-// poller, after the quiet window or the max hold, so it sees every row the
-// MatchAndNotify passes for these shows have written by then, and nothing
-// else. A pass that failed before reaching a user wrote no row for that user,
-// so this cannot see what that pass would have sent.
-//
-// bellOnly is the exception to that one direction: it also asks whether a venue
-// email listed the show (bellOnlyShowRow). So for a scene follower, a show at two
-// venues is mailed by the first venue's flush and not again by the second's.
+// The flush runs in its own poller, after the quiet window or the max hold, so
+// it sees every row the MatchAndNotify passes for these shows have written by
+// then, and nothing else. A pass that failed before reaching a user wrote no row
+// for that user, so this cannot see what that pass would have sent.
 func (s *NotificationFilterService) showsAlreadyNotified(
 	userIDs, showIDs []uint,
 ) (map[uint]map[uint]toldAbout, error) {
@@ -843,19 +846,19 @@ func (s *NotificationFilterService) showsAlreadyNotified(
 		return out, nil
 	}
 
-	var rows []struct {
-		UserID   uint `gorm:"column:user_id"`
-		EntityID uint `gorm:"column:entity_id"`
-		BellOnly bool `gorm:"column:bell_only"`
-	}
 	// = ANY(array) rather than IN ?, which GORM expands into one bind parameter
-	// PER ELEMENT. This query is the product of a venue's whole follower list and
-	// a whole day's calendar drop, so on a popular venue that expansion walks
+	// PER ELEMENT. These queries are the product of a venue's whole follower list
+	// and a whole day's calendar drop, so on a popular venue that expansion walks
 	// toward Postgres's 65535-parameter ceiling — and a group that fails is a
 	// group that is retried at the head of the queue forever. Two array
 	// parameters have no such ceiling, and it matches fillVenueAlertBills.
+	var rows []struct {
+		UserID  uint `gorm:"column:user_id"`
+		ShowID  uint `gorm:"column:show_id"`
+		Emailed bool `gorm:"column:emailed"`
+	}
 	err := s.db.Table("notification_log").
-		Select("user_id, entity_id, bool_and("+bellOnlyShowRow("notification_log")+") AS bell_only").
+		Select("user_id, entity_id AS show_id, bool_or("+recordsEmail("notification_log")+") AS emailed").
 		Where("user_id = ANY(?) AND entity_id = ANY(?)", pq.Array(userIDs), pq.Array(showIDs)).
 		Where(notifiedAboutShow("notification_log")).
 		Group("user_id, entity_id").
@@ -864,11 +867,39 @@ func (s *NotificationFilterService) showsAlreadyNotified(
 		return nil, fmt.Errorf("cross-system dedup for %d shows: %w", len(showIDs), err)
 	}
 
-	for _, r := range rows {
-		if out[r.UserID] == nil {
-			out[r.UserID] = map[uint]toldAbout{}
+	var venueRows []struct {
+		UserID  uint `gorm:"column:user_id"`
+		ShowID  uint `gorm:"column:show_id"`
+		Emailed bool `gorm:"column:emailed"`
+		InBell  bool `gorm:"column:in_bell"`
+	}
+	err = s.db.Raw(`
+		SELECT val.user_id, vab.show_id,
+		       bool_or(val.channel = ?) AS emailed,
+		       bool_or(val.channel = ?) AS in_bell
+		FROM `+venueAlertListings+`
+		WHERE val.user_id = ANY(?) AND vab.show_id = ANY(?)
+		GROUP BY val.user_id, vab.show_id
+	`, notificationm.NotificationChannelEmail, notificationm.NotificationChannelInApp,
+		pq.Array(userIDs), pq.Array(showIDs)).Scan(&venueRows).Error
+	if err != nil {
+		return nil, fmt.Errorf("venue alert dedup for %d shows: %w", len(showIDs), err)
+	}
+
+	set := func(userID, showID uint, about toldAbout) {
+		if out[userID] == nil {
+			out[userID] = map[uint]toldAbout{}
 		}
-		out[r.UserID][r.EntityID] = toldAbout{bellOnly: r.BellOnly}
+		out[userID][showID] = about
+	}
+	for _, r := range rows {
+		set(r.UserID, r.ShowID, toldAbout{told: true, emailed: r.Emailed})
+	}
+	for _, r := range venueRows {
+		about := out[r.UserID][r.ShowID]
+		about.emailed = about.emailed || r.Emailed
+		about.inVenueBell = r.InBell
+		set(r.UserID, r.ShowID, about)
 	}
 	return out, nil
 }
@@ -915,16 +946,24 @@ func resolveVenueAlertRecipients(
 		// honour even if a stale value exists in the JSONB.
 
 		// Members this user has already heard about elsewhere drop out of THEIR
-		// copy of the batch. Everyone else's copy is unaffected.
+		// copy of the batch, lane by lane: anything that told them settles the
+		// bell, only an email settles the email. Everyone else's copy is unaffected.
+		//
+		// The email carries only members whose content is still the content we
+		// decided to announce. The bell keeps the others: it is in-product,
+		// attributable and revocable, whereas a message from the platform's
+		// DKIM-aligned sender is none of those. They drop out here, before the lane
+		// is claimed, because a claimed lane counts as an email about its shows and
+		// cancels the emails of the user's other alerts.
 		told := alreadyTold[f.UserID]
 		forBell := make([]venueAlertShow, 0, len(shows))
 		forEmail := make([]venueAlertShow, 0, len(shows))
 		for _, sh := range shows {
-			about, done := told[sh.ID]
-			if !done {
+			about := told[sh.ID]
+			if !about.told {
 				forBell = append(forBell, sh)
 			}
-			if !done || about.bellOnly {
+			if !about.emailed && !sh.EditedAfterAccrual {
 				forEmail = append(forEmail, sh)
 			}
 		}
@@ -1119,25 +1158,6 @@ func (s *NotificationFilterService) sendVenueShowAlertEmail(
 	r venueAlertRecipient,
 	batch *venueAlertBatch,
 ) {
-	// The email carries only members whose content is still the content we
-	// decided to announce. The bell keeps all of them, in the in-app row the caller
-	// claimed or in the rows of a scene follow that told them first: it is
-	// in-product, attributable and revocable, whereas a message from the
-	// platform's DKIM-aligned sender is none of those.
-	mailable := make([]venueAlertShow, 0, len(r.emailShows))
-	for _, sh := range r.emailShows {
-		if sh.EditedAfterAccrual {
-			continue
-		}
-		mailable = append(mailable, sh)
-	}
-	if len(mailable) == 0 {
-		// Nothing left to say honestly. The lane is already claimed, so this
-		// recipient simply gets no mail for this batch. A recipient with in-app
-		// on still has every member in the bell.
-		return
-	}
-
 	var email string
 	if err := s.db.Table("users").Where("id = ?", r.userID).Pluck("email", &email).Error; err != nil || email == "" {
 		log.Printf("venue-alert notify: no email for user %d: %v", r.userID, err)
@@ -1161,10 +1181,10 @@ func (s *NotificationFilterService) sendVenueShowAlertEmail(
 	)
 	manageURL := fmt.Sprintf("%s/settings/notifications", s.frontendURL)
 
-	html := buildVenueShowAlertEmailHTML(batch, mailable, unsubscribeURL, manageURL)
+	html := buildVenueShowAlertEmailHTML(batch, r.emailShows, unsubscribeURL, manageURL)
 
 	subject := fmt.Sprintf("%s at %s",
-		venueAlertShowCountPhrase(len(mailable)),
+		venueAlertShowCountPhrase(len(r.emailShows)),
 		entityNameForSubject(batch.venueName))
 
 	if err := s.sendEmail(email, subject, html, unsubscribeURL); err != nil {

@@ -588,6 +588,10 @@ listed = set(re.findall(r"'([a-z_]+)'", re.search(r"n\.entity_type IN \((.*?)\)"
 if not backend or backend != listed:
     print("  the backend lists %s, the script %s" % (sorted(backend), sorted(listed)))
     sys.exit(1)
+hidden = re.search(r'NotificationChannelEmailOnly = "([a-z_]+)"', model).group(1)
+if "n.channel <> '%s'" % hidden not in feed:
+    print("  the script counts %s rows, which the bell hides" % hidden)
+    sys.exit(1)
 PY
 
 CASE="there is one column pair for each action the backend counts"
