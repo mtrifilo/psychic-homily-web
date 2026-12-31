@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 )
 
 // Artist is one MusicBrainz artist with its places and web links.
@@ -154,10 +153,8 @@ func (l *artistLoad) keep(id int32, artist *Artist, f [][]byte, gid string) erro
 	if artist.Ended, err = parseBool(f[artistEnded]); err != nil {
 		return err
 	}
-	if string(f[artistEndYear]) != null {
-		if artist.EndYear, err = strconv.Atoi(string(f[artistEndYear])); err != nil {
-			return fmt.Errorf("%q is not a year", f[artistEndYear])
-		}
+	if artist.EndYear, err = parseOptionalYear(f[artistEndYear]); err != nil {
+		return err
 	}
 	if artist.kind, err = parseOptionalID(f[artistType]); err != nil {
 		return err

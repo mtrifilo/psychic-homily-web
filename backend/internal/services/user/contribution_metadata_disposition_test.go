@@ -654,17 +654,96 @@ func namesAnEntityRequest(w writtenAction) bool {
 	return strings.Contains(w.action, "entity_request")
 }
 
-// A renamed action would leave its old name here and reach public timelines.
+// retiredAdminHistoryOnlyActions are the entries of
+// contributionAdminHistoryOnlyActions that no writer produces and that stored
+// rows can still carry.
+var retiredAdminHistoryOnlyActions = map[string]bool{
+	"dismiss_artist_report": true,
+	"resolve_artist_report": true,
+}
+
+// A renamed action would reach public timelines under its new name, and its
+// stored rows need the old one to stay listed.
 func TestAdminHistoryOnlyActionsAreAllWritten(t *testing.T) {
 	written := map[string]bool{}
 	for _, w := range auditActionsWritten(t) {
 		written[w.action] = true
 	}
 	for _, action := range contributionAdminHistoryOnlyActions {
-		if !written[action] {
-			t.Errorf("contributionAdminHistoryOnlyActions names %q, which no writer produces; "+
-				"if the action was renamed, rename it here too", action)
+		if !written[action] && !retiredAdminHistoryOnlyActions[action] {
+			t.Errorf("contributionAdminHistoryOnlyActions names %q, which no writer produces. "+
+				"If the action was renamed, add the new name there. KEEP this one and list it in "+
+				"retiredAdminHistoryOnlyActions, because stored rows can still carry it", action)
 		}
+	}
+}
+
+// filedReportPrefix is the family of actions a person writes by filing a report,
+// "report_" + the reported entity's type. Profiles do list those. One write site
+// produces it, and the sweep cannot read what a second one would append.
+const filedReportPrefix = "report_"
+
+// unclassifiedReportActions returns the report-related write sites whose action
+// is neither withheld from profiles nor the filing of a report.
+//
+// TWO SIGNALS, either of which is enough: the action's own name, and a file
+// named for reports. The second catches a decision whose name does not say
+// "report".
+func unclassifiedReportActions(actions []writtenAction) []writtenAction {
+	var unclassified []writtenAction
+	filingSeen := false
+	for _, w := range actions {
+		// position is "path/file.go:line:column".
+		file := filepath.Base(filepath.ToSlash(w.position))
+		if !strings.Contains(w.action, "report") && !strings.Contains(file, "report") {
+			continue
+		}
+		if w.isPrefix && w.action == filedReportPrefix && !filingSeen {
+			filingSeen = true
+			continue
+		}
+		// The withheld list matches whole actions, so a family built at run
+		// time cannot be registered in it.
+		if !w.isPrefix && slices.Contains(contributionAdminHistoryOnlyActions, w.action) {
+			continue
+		}
+		unclassified = append(unclassified, w)
+	}
+	return unclassified
+}
+
+// Profiles leave out decisions on reports, and the list that does so is
+// hand-maintained.
+func TestEveryReportActionIsClassifiedForProfiles(t *testing.T) {
+	for _, w := range unclassifiedReportActions(auditActionsWritten(t)) {
+		t.Errorf("%s: %q concerns a report and nobody decided whether profiles may list it. "+
+			"A decision on a report goes in contributionAdminHistoryOnlyActions, spelled out "+
+			"as a whole literal. An action of the person who filed the report is admitted in "+
+			"unclassifiedReportActions, which accepts one %q write site; with "+
+			"two of them, look at both, since the one named here may be the filing.",
+			w.position, w.action, filedReportPrefix)
+	}
+}
+
+func TestUnclassifiedReportActions(t *testing.T) {
+	sites := []writtenAction{
+		// Classified, or nothing to do with reports.
+		{action: "resolve_report", position: "/x/handlers/community/show_report.go:1:1"},
+		{action: "report_", position: "/x/handlers/community/entity_report.go:1:1", isPrefix: true},
+		{action: "create_artist", position: "/x/reports/artist.go:1:1"},
+		// A new decision, by its name and by its file alone.
+		{action: "escalate_report", position: "/x/handlers/admin/queue.go:1:1"},
+		{action: "escalate", position: "/x/handlers/community/show_report.go:1:1"},
+		// A family assembled at run time, and an exact action that only looks
+		// like the filing family.
+		{action: "dismiss_report", position: "/x/handlers/admin/queue.go:1:1", isPrefix: true},
+		{action: "report_", position: "/x/handlers/admin/queue.go:1:1"},
+		// A second write site of the filing family, which may append a decision.
+		{action: "report_", position: "/x/handlers/community/entity_report.go:2:1", isPrefix: true},
+	}
+	got := unclassifiedReportActions(sites)
+	if !slices.Equal(got, sites[3:]) {
+		t.Errorf("unclassifiedReportActions = %v, want %v", got, sites[3:])
 	}
 }
 

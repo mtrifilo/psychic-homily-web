@@ -94,7 +94,7 @@ export interface AlertShowItem {
   id: number
   title: string
   event_date: string
-  /** Absolute from the server; same-origin relative after
+  /** Absolute from the server; an app path after
    *  `normalizeNotificationDeepLinks`. */
   url: string
 }
@@ -173,41 +173,18 @@ export function isCommentNotification(entry: NotificationLogEntry): boolean {
   )
 }
 
-/** isRequestNotification returns true for the PSY-890 request-fulfillment row. */
 /**
- * Server-built deep links (`comment_url`, `request_url`, `alert_show_url`) are
- * ABSOLUTE URLs.
- * Rendered as-is in a <Link>, a same-origin absolute href triggers a full
- * browser navigation, which cancels the in-flight scoped mark-read POST
- * fired from the same click (read-on-click is load-bearing since the
- * PSY-1018 view-clears-count reversal). Rewriting same-origin URLs to
- * relative paths keeps navigation client-side so the mutation survives.
- * Cross-origin and malformed URLs pass through untouched. No-op during SSR
- * (notification queries only run client-side).
- */
-export function toRelativeIfSameOrigin(href: string): string {
-  if (!/^https?:\/\//.test(href)) return href
-  if (typeof window === 'undefined') return href
-  try {
-    const url = new URL(href)
-    if (url.origin === window.location.origin) {
-      return url.pathname + url.search + url.hash
-    }
-  } catch {
-    // Malformed URL — render it untouched.
-  }
-  return href
-}
-
-/**
- * The app path an alert URL names, for a caller that renders on the server.
+ * The app path of a link the backend built to a page of this site.
  *
- * The backend builds alert_show_url, alert_venue_url and alert_release_url from
- * FRONTEND_URL, so each always names a page of this app, and its path is that
- * page on whichever origin is serving (apex or www). Unlike
- * `toRelativeIfSameOrigin` it needs no `window`, so a server render and the
- * hydrating client produce the SAME href. Only for those server-built alert
- * URLs: a URL that may name another site must keep its origin.
+ * The backend builds comment_url, request_url and every alert_*_url from its
+ * FRONTEND_URL, which may name a different origin from the one serving the page
+ * (www where the site is served at the apex). Only the path is kept, so the
+ * link navigates inside the app: a full page load would cancel the scoped
+ * mark-read POST fired from the same click. It needs no `window`, so a server
+ * render and the hydrating client agree.
+ *
+ * Only for those server-built links: a URL that may name another site must keep
+ * its origin.
  */
 export function toAppPath(href: string): string {
   if (!/^https?:\/\//.test(href)) return href
@@ -276,7 +253,7 @@ function normalizeAlertShows(
   if (!shows) return shows
   let changed = false
   const normalized = shows.map(show => {
-    const url = show.url ? toRelativeIfSameOrigin(show.url) : show.url
+    const url = show.url ? toAppPath(show.url) : show.url
     if (url === show.url) return show
     changed = true
     return { ...show, url }
@@ -284,47 +261,41 @@ function normalizeAlertShows(
   return changed ? normalized : shows
 }
 
-/** Normalize one log entry's deep links for client-side navigation. */
+type DeepLinkField = Extract<keyof NotificationLogEntry, `${string}_url`>
+
+/**
+ * The link fields of a log entry. Every `_url` field must be listed (the
+ * compiler checks), and each must name a page of this site: only its path is
+ * kept.
+ */
+const DEEP_LINK_FIELDS = Object.keys({
+  comment_url: true,
+  request_url: true,
+  alert_show_url: true,
+  alert_venue_url: true,
+  alert_release_url: true,
+} satisfies Record<DeepLinkField, true>) as DeepLinkField[]
+
+/**
+ * Normalize one log entry's deep links for client-side navigation. Returns the
+ * entry it was given when no link changes.
+ */
 export function normalizeNotificationDeepLinks(
   entry: NotificationLogEntry
 ): NotificationLogEntry {
-  const comment_url = entry.comment_url
-    ? toRelativeIfSameOrigin(entry.comment_url)
-    : entry.comment_url
-  const request_url = entry.request_url
-    ? toRelativeIfSameOrigin(entry.request_url)
-    : entry.request_url
-  const alert_show_url = entry.alert_show_url
-    ? toRelativeIfSameOrigin(entry.alert_show_url)
-    : entry.alert_show_url
-  const alert_venue_url = entry.alert_venue_url
-    ? toRelativeIfSameOrigin(entry.alert_venue_url)
-    : entry.alert_venue_url
-  const alert_release_url = entry.alert_release_url
-    ? toRelativeIfSameOrigin(entry.alert_release_url)
-    : entry.alert_release_url
+  const changes: Partial<NotificationLogEntry> = {}
+  for (const field of DEEP_LINK_FIELDS) {
+    const href = entry[field]
+    if (!href) continue
+    const path = toAppPath(href)
+    if (path !== href) changes[field] = path
+  }
   const alert_shows = normalizeAlertShows(entry.alert_shows)
-  if (
-    comment_url === entry.comment_url &&
-    request_url === entry.request_url &&
-    alert_show_url === entry.alert_show_url &&
-    alert_venue_url === entry.alert_venue_url &&
-    alert_release_url === entry.alert_release_url &&
-    alert_shows === entry.alert_shows
-  ) {
-    return entry
-  }
-  return {
-    ...entry,
-    comment_url,
-    request_url,
-    alert_show_url,
-    alert_venue_url,
-    alert_release_url,
-    alert_shows,
-  }
+  if (alert_shows !== entry.alert_shows) changes.alert_shows = alert_shows
+  return Object.keys(changes).length > 0 ? { ...entry, ...changes } : entry
 }
 
+/** isRequestNotification returns true for the PSY-890 request-fulfillment row. */
 export function isRequestNotification(entry: NotificationLogEntry): boolean {
   return entry.entity_type === NOTIFICATION_ENTITY_REQUEST_FULFILLMENT_PROPOSED
 }

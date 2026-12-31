@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 )
 
 // Record is the first line of a record file, on disk before the commit. The
@@ -36,7 +37,7 @@ func appendLine(f *os.File, doc any) error {
 // ReadSaved is ReadRecord for the record of a save that is to be undone.
 func ReadSaved[C any](path string, check func(Record[C]) error) (Record[C], bool, error) {
 	r, applied, err := ReadRecord(path, func(r Record[C]) error {
-		if r.Kind != KindSave && r.Kind != KindCorrect && r.Kind != KindRepair {
+		if !slices.Contains([]string{KindSave, KindCorrect, KindRepair, KindRemoval}, r.Kind) {
 			return fmt.Errorf("it records %q, not a save", r.Kind)
 		}
 		return check(r)

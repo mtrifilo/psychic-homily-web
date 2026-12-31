@@ -2,6 +2,7 @@ package mbtool
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -32,4 +33,27 @@ var distributorPlaceholder = regexp.MustCompile(`(?i)^\d{5,}\s+records(?:\s+[a-z
 // makes up for a release without a label.
 func IsDistributorPlaceholder(name string) bool {
 	return distributorPlaceholder.MatchString(strings.TrimSpace(name))
+}
+
+// businessWords can stand at the end of a label's name on one side and be missing
+// on the other.
+var businessWords = []string{"records", "record", "recordings", "recording", "rec", "co", "company", "inc", "ltd", "llc", "label"}
+
+// ShortLabelName is a label's NameKey without the business words at its end.
+func ShortLabelName(name string) string {
+	words := strings.Fields(NameKey(name))
+	for len(words) > 1 && slices.Contains(businessWords, strings.Trim(words[len(words)-1], ".,")) {
+		words = words[:len(words)-1]
+	}
+	return strings.Trim(strings.Join(words, " "), ".,")
+}
+
+// notRecordLabels are the kinds of MusicBrainz label that release nothing under
+// their own name.
+var notRecordLabels = []string{"Distributor", "Holding", "Publisher", "Rights Society", "Manufacturer", "Creative Agency", "Broadcaster", "Bootleg Production"}
+
+// IsRecordLabel reports whether a MusicBrainz label is no placeholder such as [no
+// label], and no company that releases nothing under its own name.
+func IsRecordLabel(name, kind string) bool {
+	return !IsLabelPlaceholder(name) && !StandsForNoLabel(name) && !IsDistributorPlaceholder(name) && !slices.Contains(notRecordLabels, kind)
 }

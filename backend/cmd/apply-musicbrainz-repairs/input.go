@@ -49,14 +49,23 @@ type input struct {
 	digest string
 }
 
-func readInput(path string) (input, error) {
+// readStrict decodes a file that a person reviewed, and gives a digest that names
+// its content.
+func readStrict(path, what string, into any) (digest string, err error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return input{}, err
+		return "", err
 	}
-	var in input
-	if err := mbtool.DecodeStrict(bytes.NewReader(raw), &in.entries); err != nil {
-		return input{}, fmt.Errorf("%s is not a plan of repairs: %w", path, err)
+	if err := mbtool.DecodeStrict(bytes.NewReader(raw), into); err != nil {
+		return "", fmt.Errorf("%s is not a %s: %w", path, what, err)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8]), nil
+}
+
+func readInput(path string) (in input, err error) {
+	if in.digest, err = readStrict(path, "plan of repairs", &in.entries); err != nil {
+		return input{}, err
 	}
 	if len(in.entries) == 0 {
 		return input{}, fmt.Errorf("%s has no artist", path)
@@ -78,8 +87,6 @@ func readInput(path string) (input, error) {
 			}
 		}
 	}
-	sum := sha256.Sum256(raw)
-	in.digest = hex.EncodeToString(sum[:8])
 	return in, nil
 }
 

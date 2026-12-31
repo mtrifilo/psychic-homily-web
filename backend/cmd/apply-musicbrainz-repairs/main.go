@@ -1,11 +1,14 @@
 // Command apply-musicbrainz-repairs takes back what came from a wrong match:
 // artists of ours that got the MusicBrainz id of another act with the same name,
-// and with it that act's links, place and releases. It can undo what it did.
+// and with it that act's links, place and releases. It can undo what it did. It
+// also removes single pieces that a person reviewed, where no stored data proves
+// the match wrong.
 //
 // Usage:
 //
 //	# Dry run (default): prints every change, and the plan's digest.
 //	go run ./cmd/apply-musicbrainz-repairs --env <file> --repairs <plan.json>
+//	go run ./cmd/apply-musicbrainz-repairs --env <file> --removals <list.json>
 //	go run ./cmd/apply-musicbrainz-repairs --env <file> --undo <record.jsonl>
 //
 //	# Write exactly the reviewed plan: the same command, and
@@ -44,6 +47,21 @@
 // emptied since. Photos and roster labels are listed and never cleared, since
 // nothing stored tells which match they came from.
 //
+// --removals takes a list of its own, with any of these three:
+//
+//	{"players": [{"id": 1, "name": "...", "now": "<the address of the player>"}],
+//	 "photos": [{"id": 1, "name": "...", "now": "<the address of the photo>"}],
+//	 "releases": [{"id": 5, "title": "...", "artist_id": 1, "reviewed": true}]}
+//
+// A player and a photo go with every column that says where they came from, only
+// while the address is the one of the list. The match, the links and the place of
+// the artist stay. A release goes as above. "reviewed" lifts what an admin's import
+// of it leaves: its entry in the admin log, the tags and votes of that same admin,
+// and every label. Whatever else a person did with it, or a second credited
+// artist, keeps it all the same. An album player that came from a deleted release is
+// replaced by the next one by the catalog's rule, or emptied. The dry run says what
+// could put a player or a photo in again, or create a release again.
+//
 // --confirm plans again with the artists table and the releases closed to other
 // writers, and writes only when the digest equals --expect-plan, in one
 // transaction. Reads go on. The changes, with a full copy of each deleted row, go
@@ -52,8 +70,11 @@
 // public.
 //
 // The undo puts back a value only where the one from the repair is still stored,
-// and each release with its old id, address, times, credits, labels and links,
-// unless another release has the address or the MusicBrainz id by now.
+// and each release with its old id, address, times, credits, labels, tags and links,
+// unless another release has the address or the MusicBrainz id by now. A label or a
+// tag that is gone since stays off, and so does the name of a closed account. Each record
+// is undone by itself, in any order; where two runs wrote the same field, undo the
+// later one first, since the earlier one no longer finds its own value.
 //
 // It opens no connection but to the database. As with apply-musicbrainz-fills, no
 // revision and no audit entry is written, updated_at moves for each artist with a
@@ -99,8 +120,9 @@ import (
 type options struct {
 	mbtool.ApplyOptions
 
-	repairsPath string
-	undoPath    string
+	repairsPath  string
+	removalsPath string
+	undoPath     string
 	// clear lists the derived data to clear, in the order of clearable.
 	clear []string
 }
@@ -111,6 +133,7 @@ func parseOptions(args []string) (options, error) {
 	flags := flag.NewFlagSet("apply-musicbrainz-repairs", flag.ContinueOnError)
 	o.AddFlags(flags)
 	flags.StringVar(&o.repairsPath, "repairs", "", "The reviewed plan of repairs")
+	flags.StringVar(&o.removalsPath, "removals", "", "Instead of --repairs: a list of reviewed pieces to remove")
 	flags.StringVar(&o.undoPath, "undo", "", "Instead of --repairs: the record of the run to undo")
 	flags.StringVar(&clear, "clear-derived", "", "With --repairs: what to clear of the data that jobs made from the wrong match, of "+strings.Join(clearable, ","))
 	if err := flags.Parse(args); err != nil {
@@ -119,14 +142,20 @@ func parseOptions(args []string) (options, error) {
 	if err := o.Check(flags); err != nil {
 		return options{}, err
 	}
-	if (o.repairsPath == "") == (o.undoPath == "") {
-		return options{}, errors.New("give one of --repairs <plan> and --undo <record>")
+	given := 0
+	for _, path := range []string{o.repairsPath, o.removalsPath, o.undoPath} {
+		if path != "" {
+			given++
+		}
+	}
+	if given != 1 {
+		return options{}, errors.New("give one of --repairs <plan>, --removals <list> and --undo <record>")
 	}
 	if clear == "" {
 		return o, nil
 	}
-	if o.undoPath != "" {
-		return options{}, errors.New("--clear-derived goes with --repairs; an undo puts back what the record has")
+	if o.repairsPath == "" {
+		return options{}, errors.New("--clear-derived goes with --repairs; a removal has its own list, and an undo puts back what the record has")
 	}
 	named := strings.Split(clear, ",")
 	for _, name := range named {
@@ -169,7 +198,10 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 		return err
 	}
 	open := openRepairs
-	if opts.undoPath != "" {
+	switch {
+	case opts.removalsPath != "":
+		open = openRemovals
+	case opts.undoPath != "":
 		open = openSaved
 	}
 	r, err := open(opts, target)
@@ -186,7 +218,7 @@ func openRepairs(opts options, _ string) (mbtool.ApplyRun[change, plan], error) 
 	if err != nil {
 		return mbtool.ApplyRun[change, plan]{}, err
 	}
-	_, releases := idsOf(in.entries)
+	artists, releases := idsOf(in.entries)
 	cleared := "nothing"
 	if len(opts.clear) > 0 {
 		cleared = strings.Join(opts.clear, ", ")
@@ -195,7 +227,7 @@ func openRepairs(opts options, _ string) (mbtool.ApplyRun[change, plan], error) 
 	return mbtool.ApplyRun[change, plan]{
 		Title: "Repair of artists matched to another act",
 		Intro: fmt.Sprintf("Plan file: %s, digest %s, %d artists, %d releases\nDerived data to clear: %s\n", opts.repairsPath, in.digest, len(in.entries), len(releases), cleared),
-		Lock:  func(tx *gorm.DB) error { return lockStored(tx, in.entries) },
+		Lock:  func(tx *gorm.DB) error { return lockStored(tx, artists, releases) },
 		Make: func(tx *gorm.DB) (p plan, err error) {
 			if now, err = loadStored(tx, in.entries, opts.clear); err != nil {
 				return plan{}, err
@@ -219,14 +251,26 @@ func openSaved(opts options, target string) (mbtool.ApplyRun[change, plan], erro
 		return fail(err)
 	}
 	if saved.Target != target {
-		return fail(fmt.Errorf("the repair was made on %q, not on this database, %q", saved.Target, target))
+		return fail(fmt.Errorf("the run was made on %q, not on this database, %q", saved.Target, target))
 	}
-	intro := fmt.Sprintf("Record: %s, plan %q, %d artists\n", opts.undoPath, saved.Plan, len(saved.Changes))
+	intro := fmt.Sprintf("Record: %s, a %s, plan %q, %d artists\n", opts.undoPath, saved.Kind, saved.Plan, len(saved.Changes))
 	if !applied {
-		intro += "NOTE: the record does not say that this repair was committed. What it lists may have come from another writer.\n"
+		intro += "NOTE: the record does not say that this run was committed. What it lists may have come from another writer.\n"
 	}
 	return mbtool.ApplyRun[change, plan]{
-		Title: "Undo of a repair of artists", Intro: intro,
+		Title: fmt.Sprintf("Undo of a %s", saved.Kind), Intro: intro,
+		Lock: func(tx *gorm.DB) error {
+			var tags []uint
+			for _, c := range saved.Changes {
+				for _, r := range c.Releases {
+					tags = append(tags, r.names()["tags"]...)
+				}
+			}
+			if len(tags) == 0 {
+				return nil
+			}
+			return lockTags(tx, `id IN ?`, tags)
+		},
 		Make: func(tx *gorm.DB) (plan, error) {
 			now, err := loadStoredForUndo(tx, saved.Changes)
 			if err != nil {

@@ -20,7 +20,7 @@ import (
 type change struct {
 	ArtistID uint   `json:"artist_id"`
 	Name     string `json:"name"`
-	// MBID is the wrong MusicBrainz id of the plan.
+	// MBID is the wrong MusicBrainz id of the plan. A removal has none.
 	MBID string `json:"mbid"`
 	// Before and After have the columns that are written, whole fields at a time.
 	Before values `json:"before"`
@@ -111,30 +111,32 @@ func show(s *string) string {
 
 // The reasons for a skip, in the order they are printed.
 const (
-	skipGone       = "the artist no longer exists, so nothing of it is repaired"
-	skipRenamed    = "the artist has another name now, so nothing of it is repaired"
+	skipGone       = "the artist no longer exists, so nothing of it is changed"
+	skipRenamed    = "the artist has another name now, so nothing of it is changed"
 	skipOtherID    = "the artist has another MusicBrainz id now, so nothing of it is repaired"
 	skipNotJudged  = "it no longer has the value that the plan gives as the one before"
 	skipEmptied    = "it is empty and the wrong id is gone already, so perhaps an earlier run filled it and a person emptied it since"
 	skipInUse      = "another of our artists has the link"
+	skipRetitled   = "the release has another title now"
 	skipCredits    = "the release is credited to somebody else, or not to this artist"
 	skipTouched    = "a person did something with the release"
 	skipMatched    = "the artist has another MusicBrainz id since, so nothing of it is put back"
-	skipChanged    = "it was changed since the repair, and stays"
+	skipChanged    = "it was changed since, and stays"
 	skipHeld       = "another of our artists has the old value since"
 	skipBack       = "it exists again"
 	skipTaken      = "another release has its address, now or before, or its MusicBrainz id"
-	skipNoLabel    = "a label of the release no longer exists"
+	skipNoNamed    = "it was deleted since, or is a tag that was merged into another, so the release comes back without it"
+	skipNoRelease  = "it came from a release that does not come back, and no other release of the artist has it"
 	skipNoColumn   = "the record has a value for a column that no longer exists"
 	skipNoPartner  = "the other artist no longer exists"
 	skipPlay       = "the play is gone, or was matched again since"
 	skipDone       = "it is already as the plan wants it"
 	skipDoneGone   = "the release no longer exists"
-	skipDoneBefore = "it is already as it was before the repair"
+	skipDoneBefore = "it is already as it was before"
 )
 
-var skipReasons = []string{skipGone, skipRenamed, skipOtherID, skipNotJudged, skipEmptied, skipInUse, skipCredits, skipTouched, skipMatched, skipChanged, skipHeld,
-	skipBack, skipTaken, skipNoLabel, skipNoColumn, skipNoPartner, skipPlay, skipDone, skipDoneGone, skipDoneBefore}
+var skipReasons = []string{skipGone, skipRenamed, skipOtherID, skipNotJudged, skipEmptied, skipInUse, skipRetitled, skipCredits, skipTouched, skipMatched, skipChanged, skipHeld,
+	skipBack, skipTaken, skipNoNamed, skipNoRelease, skipNoColumn, skipNoPartner, skipPlay, skipDone, skipDoneGone, skipDoneBefore}
 
 // skip is a part of the source that is not written.
 type skip struct {
@@ -297,14 +299,11 @@ func planRepair(e entry, clear []string, now stored) (change, []skip) {
 	for _, id := range e.Releases {
 		what := fmt.Sprintf("release %d", id)
 		r := now.releases[id]
-		switch {
-		case r == nil:
+		if r == nil {
 			leave(what, skipDoneGone, "")
-		case len(r.credited) != 1 || r.credited[0] != e.ArtistID:
-			leave(what, skipCredits, fmt.Sprintf("%q, artists %d", r.Title, r.credited))
-		case len(r.traces) > 0:
-			leave(what, skipTouched, fmt.Sprintf("%q: %s", r.Title, strings.Join(r.traces, ", ")))
-		default:
+		} else if _, reason, detail := r.whyStays(e.ArtistID, false); reason != "" {
+			leave(what, reason, detail)
+		} else {
 			c.Releases = append(c.Releases, r.releaseCopy)
 		}
 	}
@@ -318,15 +317,20 @@ func planRepair(e entry, clear []string, now stored) (change, []skip) {
 		}
 	}
 	if slices.Contains(clear, clearPlayers) && now.wrongPlayer(e, c, artist) != "" {
-		player := values{"bandcamp_embed_url": nil, "bandcamp_embed_source": nil}
+		url, ok := now.nextPlayers[e.ArtistID]
 		// A release that the plan does not list can still be on the page it takes away.
-		if url, ok := now.nextPlayers[e.ArtistID]; ok && !c.isOnRemovedPage(e, artist, url) {
-			source := catalogm.BandcampEmbedSourceReleaseDerived
-			player = values{"bandcamp_embed_url": &url, "bandcamp_embed_source": &source}
-		}
-		c.set(artist.columns(playerField), player)
+		c.set(artist.columns(playerField), derivedPlayer(url, ok && !c.isOnRemovedPage(e, artist, url)))
 	}
 	return c, skips
+}
+
+// derivedPlayer is an album player that the catalog's rule gives, or none.
+func derivedPlayer(url string, ok bool) values {
+	if !ok {
+		return values{"bandcamp_embed_url": nil, "bandcamp_embed_source": nil}
+	}
+	source := catalogm.BandcampEmbedSourceReleaseDerived
+	return values{"bandcamp_embed_url": &url, "bandcamp_embed_source": &source}
 }
 
 // whyNotJudged says why the plan's judgement of an artist holds no longer. It
@@ -405,8 +409,8 @@ func (s stored) wrongPlayer(e entry, c change, artist *storedArtist) string {
 	return ""
 }
 
-// planUndo plans to put back what a repair took, where the artist still has
-// exactly what the repair left.
+// planUndo plans to put back what a run took, where the artist still has exactly
+// what the run left.
 func planUndo(saved []change, now storedForUndo) plan {
 	p := plan{Kind: mbtool.KindUndo}
 	for _, c := range saved {
@@ -418,12 +422,44 @@ func planUndo(saved []change, now storedForUndo) plan {
 			leave("everything", skipGone, "")
 			continue
 		}
-		// What the repair took belongs to the wrong match, not next to a new one.
-		if id := artist.mbid(); id != "" && id != c.MBID {
+		// What a repair took belongs to the wrong match, not next to a new one. A
+		// removal has nothing to do with the match.
+		if id := artist.mbid(); id != "" && c.MBID != "" && id != c.MBID {
 			leave("everything", skipMatched, show(&id))
 			continue
 		}
 		back := change{ArtistID: c.ArtistID, Name: artist.Name, MBID: c.MBID, Before: values{}, After: values{}}
+		// away has the releases that stay deleted.
+		var away []releaseCopy
+		for _, r := range c.Releases {
+			what := fmt.Sprintf("release %d", r.ID)
+			rows, gone, lost := now.fit(r.Rows)
+			switch taken := now.taken[r.ID]; {
+			case now.exists[r.ID]:
+				leave(what, skipBack, "")
+			case taken != 0:
+				leave(what, skipTaken, fmt.Sprintf("%q: release %d", r.Title, taken))
+				away = append(away, r)
+			case lost != "":
+				leave(what, skipNoColumn, fmt.Sprintf("%q: %s", r.Title, lost))
+				away = append(away, r)
+			default:
+				for _, name := range gone {
+					leave(fmt.Sprintf("%s on release %d", name, r.ID), skipNoNamed, "")
+				}
+				r.Rows = rows
+				plays := []playLink{}
+				for _, play := range r.Plays {
+					if stored, found := now.freePlays[play.ID]; found && equal(stored, play.ArtistID) {
+						plays = append(plays, play)
+						continue
+					}
+					leave(fmt.Sprintf("the link of play %d to release %d", play.ID, r.ID), skipPlay, "")
+				}
+				r.Plays = plays
+				back.Releases = append(back.Releases, r)
+			}
+		}
 		for _, field := range c.fields() {
 			stored, old := artist.columns(field), c.Before.of(field)
 			var held []uint
@@ -441,39 +477,17 @@ func planUndo(saved []change, now storedForUndo) plan {
 				leave(field, skipChanged, stored.String())
 			case len(held) > 0:
 				leave(field, skipHeld, fmt.Sprintf("%s: artist %d", old, held[0]))
+			// The page would play what the catalog does not have.
+			case field == playerField && trimmed(old["bandcamp_embed_source"]) == catalogm.BandcampEmbedSourceReleaseDerived &&
+				anyHasAddress(away, old["bandcamp_embed_url"]) && !anyHasAddress(back.Releases, old["bandcamp_embed_url"]) && !now.onRelease(artist.ID, old["bandcamp_embed_url"]):
+				leave(field, skipNoRelease, old.String())
 			default:
 				back.set(stored, old)
 			}
 		}
-		for _, r := range c.Releases {
-			what := fmt.Sprintf("release %d", r.ID)
-			rows, lost := now.fit(r.Rows)
-			switch taken := now.taken[r.ID]; {
-			case now.exists[r.ID]:
-				leave(what, skipBack, "")
-			case taken != 0:
-				leave(what, skipTaken, fmt.Sprintf("%q: release %d", r.Title, taken))
-			case slices.ContainsFunc(r.labels(), func(id uint) bool { return !now.labels[id] }):
-				leave(what, skipNoLabel, fmt.Sprintf("%q", r.Title))
-			case lost != "":
-				leave(what, skipNoColumn, fmt.Sprintf("%q: %s", r.Title, lost))
-			default:
-				r.Rows = rows
-				plays := []playLink{}
-				for _, play := range r.Plays {
-					if stored, found := now.freePlays[play.ID]; found && equal(stored, play.ArtistID) {
-						plays = append(plays, play)
-						continue
-					}
-					leave(fmt.Sprintf("the link of play %d to release %d", play.ID, r.ID), skipPlay, "")
-				}
-				r.Plays = plays
-				back.Releases = append(back.Releases, r)
-			}
-		}
 		for _, m := range c.Members {
 			what := fmt.Sprintf("the link %q of %d and %d", m.Type, m.Source, m.Target)
-			rows, lost := now.fit(m.Rows)
+			rows, _, lost := now.fit(m.Rows)
 			switch {
 			case now.members[m.key()]:
 				leave(what, skipBack, "")
@@ -495,16 +509,20 @@ func planUndo(saved []change, now storedForUndo) plan {
 
 // checkSaved refuses a record that this command cannot have written.
 func checkSaved(r mbtool.Record[change]) error {
-	if r.Kind != mbtool.KindRepair {
-		return fmt.Errorf("it records %q, not a repair", r.Kind)
+	if r.Kind != mbtool.KindRepair && r.Kind != mbtool.KindRemoval {
+		return fmt.Errorf("it records %q, not a repair or a removal", r.Kind)
 	}
 	artists, releases := map[uint]bool{}, map[uint]bool{}
 	for _, c := range r.Changes {
 		if c.ArtistID == 0 || artists[c.ArtistID] || c.empty() {
 			return fmt.Errorf("artist %d: it is there twice, or without a change", c.ArtistID)
 		}
-		if !utils.IsValidMBID(c.MBID) {
+		if r.Kind == mbtool.KindRepair && !utils.IsValidMBID(c.MBID) {
 			return fmt.Errorf("artist %d: it lacks the MusicBrainz id", c.ArtistID)
+		}
+		if r.Kind == mbtool.KindRemoval && (c.MBID != "" || len(c.Members) > 0 ||
+			slices.ContainsFunc(c.fields(), func(field string) bool { return field != playerField && field != photoField })) {
+			return fmt.Errorf("artist %d: it has something that no removal takes away", c.ArtistID)
 		}
 		artists[c.ArtistID] = true
 		columns := 0
@@ -518,7 +536,7 @@ func checkSaved(r mbtool.Record[change]) error {
 			}
 		}
 		if len(c.Before) != columns || len(c.After) != columns {
-			return fmt.Errorf("artist %d: it has a column that no repair writes", c.ArtistID)
+			return fmt.Errorf("artist %d: it has a column that this command does not write", c.ArtistID)
 		}
 		for _, release := range c.Releases {
 			if release.ID == 0 || releases[release.ID] {
@@ -527,6 +545,9 @@ func checkSaved(r mbtool.Record[change]) error {
 			releases[release.ID] = true
 			if err := release.check(c.ArtistID); err != nil {
 				return fmt.Errorf("release %d: %w", release.ID, err)
+			}
+			if slices.ContainsFunc(release.Lifted, func(t trace) bool { return r.Kind != mbtool.KindRemoval || !slices.Contains(liftable, t.Kind) }) {
+				return fmt.Errorf("release %d: it was held back, and no review lifts that", release.ID)
 			}
 		}
 		for _, m := range c.Members {

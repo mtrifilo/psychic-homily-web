@@ -36,6 +36,8 @@ type Dump struct {
 	// MergedAlbums maps an old release group id to the row that replaced it.
 	MergedAlbums map[string]int
 	Labels       []Label
+	// MergedLabels maps an old label id to the row that replaced it.
+	MergedLabels map[string]int
 	Releases     []Release
 
 	// Details gives artists a disambiguation, areas or an end, by row.
@@ -125,12 +127,14 @@ const (
 	Cancelled = 6
 )
 
-// Label is one label; Type 0 is none. Name is as COPY writes it.
+// Label is one label; for each number 0 is none. Name is as COPY writes it.
 type Label struct {
-	ID         int
-	MBID, Name string
-	Type       int
-	Comment    string
+	ID                       int
+	MBID, Name               string
+	Type                     int
+	Comment                  string
+	Area, BeginYear, EndYear int
+	Ended                    bool
 }
 
 // Release is one pressing of the release group in row Album; Status 0 is none.
@@ -270,7 +274,12 @@ func writeAlbums(d Dump, row func(table string, columns int, set map[int]string)
 		row("release_group_gid_redirect", 3, map[int]string{0: gid, 1: strconv.Itoa(id)})
 	}
 	for _, l := range append([]Label{{ID: 900001, MBID: "99999999-0000-4000-8000-000000000004"}}, d.Labels...) {
-		row("label", 16, map[int]string{0: strconv.Itoa(l.ID), 1: l.MBID, 2: l.Name, 10: optional(l.Type), 12: l.Comment})
+		row("label", 16, map[int]string{0: strconv.Itoa(l.ID), 1: l.MBID, 2: l.Name, 3: optional(l.BeginYear), 6: optional(l.EndYear), 10: optional(l.Type), 11: optional(l.Area),
+			12: l.Comment, 15: flag(l.Ended)})
+	}
+	row("label_gid_redirect", 3, map[int]string{0: "99999999-0000-4000-8000-000000000007", 1: "900001"})
+	for gid, id := range d.MergedLabels {
+		row("label_gid_redirect", 3, map[int]string{0: gid, 1: strconv.Itoa(id)})
 	}
 	stranger := Release{ID: 900001, MBID: "99999999-0000-4000-8000-000000000005", Album: 900001, Credits: []int{900001}, Labels: []ReleaseLabel{{Label: 900001}}}
 	row("release_country", 5, map[int]string{0: "900001", 1: "900001"})

@@ -201,7 +201,7 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	if err != nil {
 		return err
 	}
-	r.Download.Rows = tableRows(found.Rows, theirs.Rows, pressings.Rows)
+	r.Download.Rows = mbdump.DistinctRows(found.Rows, theirs.Rows, pressings.Rows)
 	if err := d.decide(candidates, pressings.OfReleaseGroup); err != nil {
 		return err
 	}
@@ -213,17 +213,4 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	}
 	mbtool.Say(w, "\nReport written to %s. Nothing was written to the database.\n", opts.outPath)
 	return nil
-}
-
-// tableRows gives each table once, in the order first read.
-func tableRows(reads ...[]mbdump.TableRows) []mbdump.TableRows {
-	out, seen := []mbdump.TableRows{}, map[string]bool{}
-	for _, read := range reads {
-		for _, t := range read {
-			if !seen[t.Table] {
-				out, seen[t.Table] = append(out, t), true
-			}
-		}
-	}
-	return out
 }

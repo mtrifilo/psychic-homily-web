@@ -20,3 +20,19 @@ func TestLabelNamesThatNameNoLabel(t *testing.T) {
 		assert.Equal(t, want, StandsForNoLabel(name), name)
 	}
 }
+
+func TestShortLabelName(t *testing.T) {
+	for name, want := range map[string]string{
+		"Domino Recording Co.": "domino", "Everloving, Inc.": "everloving", "Records": "records", "4AD": "4ad", "Sunny Records": "sunny", "Label Records": "label",
+	} {
+		assert.Equal(t, want, ShortLabelName(name), name)
+	}
+}
+
+func TestIsRecordLabel(t *testing.T) {
+	assert.True(t, IsRecordLabel("Warp", "Original Production"))
+	assert.True(t, IsRecordLabel("Warp", ""))
+	for _, l := range [][2]string{{"Warp", "Holding"}, {"Warp", "Bootleg Production"}, {"[no label]", ""}, {"Bandcamp", ""}, {"3245973 Records", ""}} {
+		assert.False(t, IsRecordLabel(l[0], l[1]), l)
+	}
+}

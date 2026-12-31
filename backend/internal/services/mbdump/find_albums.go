@@ -56,10 +56,11 @@ func (d *Dump) FindAlbums(ctx context.Context, artists []string, isLabel func(na
 	if err != nil {
 		return nil, err
 	}
-	onLabel, err := releaseGroupsOn(read, isLabel, &out.Labels)
+	onLabel, labels, err := releaseGroupsOn(read, func(l Label) bool { return isLabel(l.Name) })
 	if err != nil {
 		return nil, err
 	}
+	out.Labels = append(out.Labels, labels...)
 	types, err := readKinds(read, releaseGroupPrimaryTypeTable)
 	if err != nil {
 		return nil, err
@@ -140,26 +141,27 @@ func creditsNaming(read tableReader, artists []string) (idSet, error) {
 	return credits, err
 }
 
-// releaseGroupsOn finds the release groups with a pressing on a label whose name
-// isLabel accepts, and adds each such label to labels.
-func releaseGroupsOn(read tableReader, isLabel func(name string) bool, labels *[]Label) (idSet, error) {
+// releaseGroupsOn finds the release groups with a pressing on a label that isLabel
+// accepts, and those labels.
+func releaseGroupsOn(read tableReader, isLabel func(Label) bool) (idSet, []Label, error) {
 	types, err := readKinds(read, labelTypeTable)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var labels []Label
 	var wanted, releases, groups idSet
 	if err := read(labelTable, func(f [][]byte) error {
 		id, label, err := parseLabel(f, types)
 		if err != nil {
 			return err
 		}
-		if isLabel(label.Name) {
+		if isLabel(label) {
 			wanted.add(id)
-			*labels = append(*labels, label)
+			labels = append(labels, label)
 		}
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := read(releaseLabelTable, func(f [][]byte) error {
 		label, err := parseOptionalID(f[releaseLabelLabel])
@@ -175,7 +177,7 @@ func releaseGroupsOn(read tableReader, isLabel func(name string) bool, labels *[
 		}
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	err = read(releaseTable, func(f [][]byte) error {
 		id, err := parseID(f[releaseID])
@@ -191,5 +193,5 @@ func releaseGroupsOn(read tableReader, isLabel func(name string) bool, labels *[
 		}
 		return nil
 	})
-	return groups, err
+	return groups, labels, err
 }

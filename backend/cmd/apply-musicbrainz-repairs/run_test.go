@@ -526,7 +526,7 @@ func (s *RepairSuite) TestUndoLeavesWhatChangedSince() {
 	s.exec(`DELETE FROM entity_former_slugs`)
 	s.exec(`DELETE FROM labels`)
 	out, _ = s.dryRun(options{undoPath: record})
-	s.Contains(out, skipNoLabel+": 1\n")
+	s.Contains(out, skipNoNamed+": 1\n")
 }
 
 // Apart from the album player, which is behind a flag, and the admin log, a
@@ -597,7 +597,7 @@ func (s *RepairSuite) TestReadsGoOnAndANewReferenceWaits() {
 	s.Require().NoError(writer.Error)
 	defer writer.Rollback()
 	s.Require().NoError(mbtool.LockArtists(writer))
-	s.Require().NoError(lockStored(writer, []entry{e}))
+	s.Require().NoError(lockStored(writer, []uint{e.ArtistID}, e.Releases))
 	now, err := loadStored(writer, []entry{e}, clearable)
 	s.Require().NoError(err)
 	p := planRepairs(input{entries: []entry{e}}, clearable, now)
@@ -717,7 +717,7 @@ func (s *RepairSuite) TestUndoRefusesAForeignRecord() {
 		`"kind":"repair"`:          "not a repair",
 		`"release_id"`:             "belongs to another release or artist, or has another title",
 		`"artist_releases":`:       "it has rows of users",
-		`"musicbrainz_artist_id":`: "no repair writes",
+		`"musicbrainz_artist_id":`: "this command does not write",
 	} {
 		changed := strings.ReplaceAll(string(raw), old, map[string]string{`"kind":"repair"`: `"kind":"save"`, `"release_id"`: `"other_id"`,
 			`"artist_releases":`: `"users":`, `"musicbrainz_artist_id":`: `"slug":`}[old])

@@ -14,7 +14,7 @@ import {
   NOTIFY_ENTITY_TYPES,
   formatTimeAgo,
   getFilterSummary,
-  toRelativeIfSameOrigin,
+  toAppPath,
   normalizeNotificationDeepLinks,
   arrivalNotificationId,
   notificationArrivalHref,
@@ -199,83 +199,42 @@ describe('isRequestNotification', () => {
   })
 })
 
-describe('toRelativeIfSameOrigin', () => {
-  it('rewrites same-origin absolute URLs to path + search + hash', () => {
-    const href = `${window.location.origin}/shows/the-show?tab=comments#comment-9`
-    expect(toRelativeIfSameOrigin(href)).toBe(
+describe('toAppPath', () => {
+  it.each([
+    window.location.origin,
+    'https://psychichomily.com',
+    'https://www.psychichomily.com',
+  ])('keeps the path, search and hash of a link built with %s', origin => {
+    expect(toAppPath(`${origin}/shows/the-show?tab=comments#comment-9`)).toBe(
       '/shows/the-show?tab=comments#comment-9'
     )
   })
 
-  it('passes through cross-origin, relative, and malformed URLs', () => {
-    expect(toRelativeIfSameOrigin('https://example.com/x#y')).toBe(
-      'https://example.com/x#y'
-    )
-    expect(toRelativeIfSameOrigin('/requests')).toBe('/requests')
-    expect(toRelativeIfSameOrigin('http://')).toBe('http://')
+  it('passes through relative and malformed URLs', () => {
+    expect(toAppPath('/requests')).toBe('/requests')
+    expect(toAppPath('http://')).toBe('http://')
   })
 })
 
 describe('normalizeNotificationDeepLinks', () => {
-  it('normalizes comment_url and request_url, returning the same entry when unchanged', () => {
-    const sameOrigin = logEntry({
-      comment_url: `${window.location.origin}/venues/v#comment-3`,
-    })
-    expect(normalizeNotificationDeepLinks(sameOrigin).comment_url).toBe(
-      '/venues/v#comment-3'
-    )
-    const untouched = logEntry({ comment_url: 'https://example.com/x' })
-    expect(normalizeNotificationDeepLinks(untouched)).toBe(untouched)
+  // Not the origin the tests run at, as in production: the backend builds
+  // links with www and the site is served without it.
+  const SITE = 'https://www.psychichomily.com'
+
+  // A link that keeps its origin is a full page load when clicked, which
+  // cancels the mark-read POST fired from the same click.
+  it.each([
+    ['comment_url', '/venues/v#comment-3'],
+    ['request_url', '/requests/4'],
+    ['alert_show_url', '/shows/oneida-valley-bar'],
+    ['alert_venue_url', '/venues/valley-bar#added-2026-12-31'],
+    ['alert_release_url', '/releases/gnosis'],
+  ] as const)('makes %s an app path', (field, path) => {
+    const row = logEntry({ [field]: `${SITE}${path}` })
+    expect(normalizeNotificationDeepLinks(row)[field]).toBe(path)
   })
 
-  // PSY-1896: alert_show_url is server-built and absolute like its siblings, so
-  // missing it here would make an artist-alert row click a full navigation,
-  // which cancels the mark-read POST fired from the same click.
-  it('normalizes alert_show_url', () => {
-    const sameOrigin = logEntry({
-      entity_type: 'artist_show_alert',
-      alert_show_url: `${window.location.origin}/shows/oneida-valley-bar`,
-    })
-    expect(normalizeNotificationDeepLinks(sameOrigin).alert_show_url).toBe(
-      '/shows/oneida-valley-bar'
-    )
-  })
-
-  // PSY-1895: alert_venue_url is the venue alert's deep link and is absolute
-  // for the same reason, so it needs the same treatment. Missing it makes the
-  // row click a full navigation, which cancels the mark-read POST fired from
-  // the same click.
-  it('normalizes alert_venue_url', () => {
-    const sameOrigin = logEntry({
-      entity_type: 'venue_show_alert',
-      alert_venue_url: `${window.location.origin}/venues/valley-bar`,
-    })
-    expect(normalizeNotificationDeepLinks(sameOrigin).alert_venue_url).toBe(
-      '/venues/valley-bar'
-    )
-  })
-
-  it('normalizes alert_release_url', () => {
-    const sameOrigin = logEntry({
-      entity_type: 'artist_release_digest',
-      alert_release_url: `${window.location.origin}/releases/gnosis`,
-    })
-    expect(normalizeNotificationDeepLinks(sameOrigin).alert_release_url).toBe(
-      '/releases/gnosis'
-    )
-  })
-
-  it('returns the same entry when no venue alert link needs rewriting', () => {
-    const untouched = logEntry({
-      entity_type: 'venue_show_alert',
-      alert_venue_url: 'https://example.com/venues/valley-bar',
-    })
-    expect(normalizeNotificationDeepLinks(untouched)).toBe(untouched)
-  })
-
-  // Each listed show is its own link, so each needs the same treatment as the
-  // row's other alert URLs or that click cancels its own mark-read.
-  it('makes every same-origin show URL in a venue alert list relative', () => {
+  it('makes every show link in a venue alert list an app path', () => {
     const entry = logEntry({
       entity_type: 'venue_show_alert',
       alert_shows: [
@@ -283,28 +242,26 @@ describe('normalizeNotificationDeepLinks', () => {
           id: 1,
           title: 'Oneida',
           event_date: '2027-01-28T03:00:00Z',
-          url: `${window.location.origin}/shows/oneida`,
+          url: `${SITE}/shows/oneida`,
         },
         {
           id: 2,
-          title: 'Elsewhere',
+          title: 'Kinski',
           event_date: '2027-01-29T03:00:00Z',
-          url: 'https://example.com/shows/elsewhere',
+          url: `${SITE}/shows/kinski`,
         },
       ],
     })
     const shows = normalizeNotificationDeepLinks(entry).alert_shows
-    expect(shows?.map(s => s.url)).toEqual([
-      '/shows/oneida',
-      'https://example.com/shows/elsewhere',
-    ])
+    expect(shows?.map(s => s.url)).toEqual(['/shows/oneida', '/shows/kinski'])
     // The entry it was given is left as it was.
-    expect(entry.alert_shows?.[0].url).toBe(`${window.location.origin}/shows/oneida`)
+    expect(entry.alert_shows?.[0].url).toBe(`${SITE}/shows/oneida`)
   })
 
-  it('returns the same entry when no listed show URL needs rewriting', () => {
+  it('returns the same entry when no link needs rewriting', () => {
     const untouched = logEntry({
       entity_type: 'venue_show_alert',
+      alert_venue_url: '/venues/valley-bar',
       alert_shows: [
         { id: 1, title: 'Oneida', event_date: '2027-01-28T03:00:00Z', url: '/shows/oneida' },
       ],
