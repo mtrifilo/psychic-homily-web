@@ -1125,8 +1125,15 @@ func (h *ShowHandler) showForEdit(ctx context.Context, showID uint) (*contracts.
 	if err != nil {
 		return nil, err
 	}
-	if !shared.ShowRowVisible(
-		catalogm.ShowStatus(show.Status), show.SubmittedBy, middleware.GetShowViewerFromContext(ctx)) {
+	viewer := middleware.GetShowViewerFromContext(ctx)
+	if !shared.ShowRowVisible(catalogm.ShowStatus(show.Status), show.SubmittedBy, viewer) {
+		// The caller's answer is that of a missing show, so only the log tells them apart.
+		logger.FromContext(ctx).Warn("show_edit_not_visible",
+			"show_id", showID,
+			"status", show.Status,
+			"user_id", viewer.UserID,
+			"request_id", logger.GetRequestID(ctx),
+		)
 		return nil, apperrors.ErrShowNotFound(showID)
 	}
 	return show, nil

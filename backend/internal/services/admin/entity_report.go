@@ -81,6 +81,9 @@ func (s *EntityReportService) CreateEntityReport(req *contracts.CreateEntityRepo
 	// and because the response resolves a comment's name as the first 60
 	// characters of its body. Comment ids are dense, so an ungated probe is both
 	// a content disclosure and an enumeration primitive.
+	//
+	// viewer carries no admin role: the collection and comment cases judge an
+	// admin like any other reporter. The show rule needs the role.
 	viewer := contracts.ShowViewer{UserID: req.UserID}
 	switch req.EntityType {
 	case communitym.EntityReportEntityCollection:

@@ -17,8 +17,8 @@ import (
 
 // The routes that report or change a show follow the detail route's visibility
 // rule: to a caller who may not see the show they answer as for a show that does
-// not exist. Driven through the real router, so the answers compared are the
-// whole ones a client gets.
+// not exist. Driven through the real router, and compared by status and by the
+// whole body.
 func TestShowWriteRoutesFollowShowVisibility(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
@@ -166,7 +166,7 @@ func TestShowWriteRoutesFollowShowVisibility(t *testing.T) {
 		showID := newShow(t, catalogm.ShowStatusApproved)
 		paths := []string{"/shows/%d/report", "/shows/%d/entity-report"}
 		for _, path := range paths {
-			for who, user := range map[string]*authm.User{"stranger": stranger, "submitter": submitter} {
+			for who, user := range map[string]*authm.User{"stranger": stranger, "submitter": submitter, "admin": admin} {
 				if code, body := do(t, http.MethodPost, path, showID, reportBody, user); code != http.StatusOK {
 					t.Fatalf("POST %s on a public show, as the %s = %d; body: %s", path, who, code, body)
 				}
@@ -187,8 +187,10 @@ func TestShowWriteRoutesFollowShowVisibility(t *testing.T) {
 				t.Errorf("my-report on a %s show = %d %s, on a missing one = %d %s",
 					status, code, body, missingMineCode, missingMine)
 			}
-			if code, body := mine(showID, submitter); code != http.StatusOK || body == missingMine {
-				t.Errorf("my-report on the submitter's own %s show = %d %s, want their report", status, code, body)
+			for who, user := range map[string]*authm.User{"its submitter": submitter, "an admin": admin} {
+				if code, body := mine(showID, user); code != http.StatusOK || body == missingMine {
+					t.Errorf("my-report on a %s show, as %s = %d %s, want their report", status, who, code, body)
+				}
 			}
 		}
 

@@ -22,10 +22,11 @@ import (
 // judgement it forces. That is the point: the failure mode this closes is not a
 // wrong decision, it is an unmade one.
 //
-// It pins the INVENTORY, not the behaviour. What each gated route actually
-// answers is show_subresource_visibility_test.go's job, and the two are meant to
-// be read together: this one says "these are all the doors", that one says "and
-// these are locked".
+// It pins the INVENTORY, not the behaviour. What a gated route actually answers
+// is the job of the behaviour suites in this package, among them
+// show_subresource_visibility_test.go for a show's sub-resources and
+// show_write_visibility_test.go for the routes that report or change a show.
+// This file says "these are all the doors", those say "and these are locked".
 //
 // KNOWN LIMIT, stated so nobody reads this as an exhaustive sweep: it matches on
 // PATH SHAPE. The shapes it walks are a show id, a polymorphic {entity_type}
