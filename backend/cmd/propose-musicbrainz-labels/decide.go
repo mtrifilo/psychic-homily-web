@@ -170,7 +170,9 @@ func (d *decider) weigh(candidates map[uint][]*albumlabels.Candidate, onLabels [
 }
 
 // weighRoster counts the artists on the roster of a label of ours whose id is safe,
-// and by MusicBrainz label those of them with a pressing on it.
+// and by MusicBrainz label those of them with a pressing on it. An album that is
+// excluded for the artist does not count. Every album on a candidate was asked for
+// by its current id, which is the one that d.blocked has.
 func (d *decider) weighRoster(label uint) (safe int, on map[string]int, err error) {
 	on = map[string]int{}
 	for _, a := range d.ours.roster[label] {
@@ -182,7 +184,10 @@ func (d *decider) weighRoster(label uint) (safe int, on map[string]int, err erro
 		if err != nil {
 			return 0, nil, err
 		}
-		for id := range labelsOn(counting(pressings)) {
+		pressings = slices.DeleteFunc(counting(pressings), func(p *mbdump.Pressing) bool {
+			return slices.ContainsFunc(p.ReleaseGroups, func(group string) bool { return d.blocked[credit{a.ArtistID, group}] })
+		})
+		for id := range labelsOn(pressings) {
 			on[id]++
 		}
 	}
@@ -261,7 +266,13 @@ func (d *decider) decideRelease(release *ourRelease, their *mbdump.AlbumCredit, 
 				l.Counts.Supported++
 			default:
 				l.Counts.Unsupported++
-				r.Unsupported = append(r.Unsupported, albumlabels.Unsupported{Release: release.Release, Label: l.OurLabel, Sources: sources, Theirs: labelNames(counted)})
+				unsupported := albumlabels.Unsupported{Release: release.Release, Label: l.OurLabel, Sources: sources, Theirs: labelNames(counted)}
+				for _, c := range l.Candidates {
+					if _, ok := on[c.MBID]; ok {
+						unsupported.OtherCandidates = append(unsupported.OtherCandidates, c.MBID)
+					}
+				}
+				r.Unsupported = append(r.Unsupported, unsupported)
 			}
 			continue
 		}

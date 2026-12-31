@@ -23,7 +23,7 @@ const (
 // rules are what a reader must know before trusting a proposal.
 var rules = []string{
 	"Every proposal is as right as the MusicBrainz label that stands for ours. label_decision says how it was decided. from_file is what the mapping file says; every other choice is that of a rule and waits for a person, also when mapping_to_confirm lists it.",
-	fmt.Sprintf("The rule compares our albums with the label and the artists on its roster. One in %d of them must be on the MusicBrainz label, and when several have the name, at least %d and %d times those of any other. The places and years are shown for a check by eye and not used.", oneIn, leastEvidence, clearWin),
+	fmt.Sprintf("The rule compares our albums with the label and the artists on its roster. At least %d of them, or both when there are only two, and one in %d must be on the MusicBrainz label, and when several record labels have the name, %d times those of any other. A distributor, publisher or other company is never chosen, and one with more of them than the winner leaves the label undecided. The places and years are shown for a check by eye and not used.", leastEvidence, oneIn, clearWin),
 	"Nothing is proposed for a label that is undecided, name_alone (one label has the name, and we have too little to compare) or claimed_by_several_of_ours, and also_on_our_labels leaves it out.",
 	"It is also as right as the release group id that the album has here. title_differs marks an album whose title is not the one MusicBrainz has.",
 	"Only official and promotional pressings count. A label is on an album when one of them is on it.",
@@ -32,7 +32,7 @@ var rules = []string{
 	"order_unclear: a pressing on our label has no date, or one that is known only to the month or the year and can be the earliest; or ours is the earliest and another one, known only to the month or the year, can be older; or no pressing has a date, or the earliest one names no label, not even [no label].",
 	"also_on_our_labels: our other labels on the album. Each is a row of its own when it is missing. Which one the album shows is not decided.",
 	"The year is ours, and that of the earliest pressing that counts when we have none.",
-	"stored_and_not_in_download: MusicBrainz may lack the pressing, or the album has another act's id. It is no proposal to remove the label. Albums that are held back are not checked.",
+	"stored_and_not_in_download: MusicBrainz may lack the pressing, or the album has another act's id, or it is on another MusicBrainz label with the name of ours, which on_candidates_not_chosen shows and which can belong in the mapping. It is no proposal to remove the label. Albums that are held back are not checked.",
 	"The evidence for a MusicBrainz label counts our albums with our label, and the artists on its roster, unless the source is known to be MusicBrainz, the artist is there by the labels of their releases, or the album or artist is held back. The source of what was stored before sources were kept is unknown, and such rows count. The rosters are read only, and nothing is proposed for them.",
 }
 
@@ -98,6 +98,11 @@ func count(r *albumlabels.Report) {
 		c.Held[m.Reasons[0]]++
 		for _, reason := range m.Reasons {
 			c.HeldAny[reason]++
+		}
+	}
+	for _, u := range r.Unsupported {
+		if len(u.OtherCandidates) > 0 {
+			c.OnOtherCandidate++
 		}
 	}
 	c.Proposed, c.Albums, c.New, c.SeveralOurs = len(r.Proposed), len(albums), len(fresh), len(several)
@@ -168,7 +173,7 @@ func printReport(w io.Writer, r albumlabels.Report) {
 	mbtool.Say(w, "Among the proposed, with another title in MusicBrainz: %d; with an undated pressing that is not on our label: %d\n", c.TitleDiffers, c.Undated)
 	mbtool.Say(w, "On a later pressing only, not proposed: %d, of which from the same year: %d\nOrder unclear, not proposed: %d, of which our label has one from the same year: %d\n", c.Reissues, c.SameYear, c.Unclear, c.UnclearSameYear)
 	mbtool.Say(w, "Only on pressings that are neither official nor promotional, in no list: %d\n", c.OtherStatus)
-	mbtool.Say(w, "Stored here and not in the download: %d\n", c.Unsupported)
+	mbtool.Say(w, "Stored here and not in the download: %d, of which on a candidate that was not chosen: %d\n", c.Unsupported, c.OnOtherCandidate)
 	mbtool.Say(w, "Held back: %d\n  %-32s %6s %11s\n", len(r.Held), "by the first reason", "", "any reason")
 	for _, reason := range albumlabels.Reasons {
 		mbtool.Say(w, "  %-32s %6d %11d\n", reason, c.Held[reason], c.HeldAny[reason])

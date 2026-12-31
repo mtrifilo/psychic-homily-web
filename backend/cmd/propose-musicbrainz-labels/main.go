@@ -12,10 +12,11 @@
 // First it finds which MusicBrainz labels are ours. No label of ours has a
 // MusicBrainz id, so every label with the name of one of ours, or nearly, is a
 // candidate. What we have on the label, our albums and the artists on its roster,
-// decides: one in ten of those must be on the candidate, and if it is not the only
-// record label among them, at least three, and five times those of any other. Else
-// nothing is proposed for the label. The place and the years of both sides are shown
-// and not used.
+// decides: at least three of those, or both of two, and one in ten must be on the
+// candidate, and five times those of any other record label among them. A company is
+// never taken, and one with more than the winner leaves the label undecided. Nothing
+// is proposed for a label that is not decided. The place and the years of both sides
+// are shown and not used.
 // --labels names a file that decides instead of the rule, for the labels it has,
 // in the format that albumlabels.Mapping describes. The report has the choices of
 // the rule in that format too, apart, for a person to confirm.

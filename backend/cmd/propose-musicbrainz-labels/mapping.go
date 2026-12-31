@@ -33,7 +33,8 @@ func candidatesOf(labels []ourLabel, theirs []mbdump.LabelDetail, confirmed albu
 
 const (
 	// clearWin is how many times the evidence of every other candidate the winner of
-	// several needs, and leastEvidence how much it needs at all.
+	// several needs. leastEvidence is how much any choice needs, but a lone
+	// candidate gets by with both when we have only two to compare.
 	clearWin      = 5
 	leastEvidence = 3
 	// oneIn is the least part of what can be compared that any choice needs, as in
@@ -43,8 +44,9 @@ const (
 
 // choose decides on the MusicBrainz labels of l. candidates have their evidence and
 // come the strongest first, and comparable is the most evidence that one can have:
-// the roster and the stored albums of albumlabels.Label. A name is no evidence: a
-// lone candidate with nothing else for it is not chosen.
+// the roster and the stored albums of albumlabels.Label. A name is no evidence, and
+// one album or artist can be on a namesake by chance. A company is never chosen, but
+// one with more evidence than the winner leaves the label undecided.
 func choose(l ourLabel, candidates []*albumlabels.Candidate, comparable int, confirmed albumlabels.Confirmed) (albumlabels.Decision, []string) {
 	if ids, ok := confirmed[l.LabelID]; ok {
 		return albumlabels.FromFile, slices.Clone(ids)
@@ -57,9 +59,10 @@ func choose(l ourLabel, candidates []*albumlabels.Candidate, comparable int, con
 		return albumlabels.Undecided, []string{}
 	}
 	evidence := able[0].Evidence()
-	enough := evidence > 0 && evidence*oneIn >= comparable
+	enough := evidence >= max(2, min(leastEvidence, comparable)) && evidence*oneIn >= comparable
 	switch {
-	case len(able) == 1 && evidence == 0 && comparable < leastEvidence:
+	case candidates[0].Evidence() > evidence:
+	case len(able) == 1 && !enough && comparable < leastEvidence:
 		return albumlabels.NameAlone, []string{}
 	case len(able) == 1 && enough:
 		return albumlabels.OnlyCandidate, []string{able[0].MBID}

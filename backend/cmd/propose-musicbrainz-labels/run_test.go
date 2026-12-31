@@ -316,7 +316,16 @@ func (s *RunSuite) TestRunChoosesBetweenNamesakes() {
 	r, _ = s.run(options{dumpDir: dump, mappingPath: s.file(fmt.Sprintf(`[{"label_id": %d, "name": "Twin", "musicbrainz_label_ids": [%q]}]`, twin, twinUSID))})
 	s.Equal([]string{"Another title on Twin"}, titles(r.Proposed))
 	s.Equal([]int{1, 1}, []int{r.Counts.TitleDiffers, r.Labels[0].Counts.TitleDiffers})
-	s.Equal(4, r.Counts.Unsupported)
+	s.Equal([]int{4, 4}, []int{r.Counts.Unsupported, r.Counts.OnOtherCandidate})
+	s.Equal([]string{twinUKID}, r.Unsupported[0].OtherCandidates)
+
+	opts := options{dumpDir: dump, excludeAlbumPaths: []string{s.file(fmt.Sprintf(`[{"artist_id": %d, "release_group_mbid": %q}]`, sun, albumID(7)))}}
+	s.onRoster(twin, sun, catalogm.ConnectionFactSourceEditor)
+	r, _ = s.run(options{dumpDir: dump})
+	s.Equal([]int{1, 1}, []int{r.Labels[0].Candidates[0].Roster, r.Labels[0].Candidates[1].Roster})
+	opts.excludeAlbumPaths = append(opts.excludeAlbumPaths, s.file(fmt.Sprintf(`[{"artist_id": %d, "release_group_mbid": %q}]`, sun, albumID(5))))
+	r, _ = s.run(opts)
+	s.Equal([]int{1, 0}, []int{r.Labels[0].Candidates[0].Roster, r.Labels[0].Candidates[1].Roster}, "an album excluded for the artist does not put them on the label")
 }
 
 func (s *RunSuite) TestRunRefuses() {

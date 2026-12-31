@@ -29,14 +29,15 @@ const (
 	// FromFile: the mapping file names them, or says that there is none. Only this
 	// one can be the word of a person.
 	FromFile Decision = "from_file"
-	// OnlyCandidate: one record label has the name, or nearly, and at least one in
-	// ten of the albums and artists that we can compare are on it.
+	// OnlyCandidate: one record label has the name, or nearly, and of the albums and
+	// artists that we can compare at least three, or both of two, and one in ten are on
+	// it. No company with the name has more.
 	OnlyCandidate Decision = "only_candidate"
-	// ByEvidence: several have the name, and one of them has, beside the same share,
-	// at least three of our albums and artists and five times those of any other.
+	// ByEvidence: several have the name, and one of them has at least three, one in ten
+	// and five times those of any other. No company with the name has more.
 	ByEvidence Decision = "by_evidence"
 	// NameAlone: one record label has the name, or nearly, and we have too little on
-	// the label to compare. Nothing is proposed until the mapping file names it.
+	// the label to tell whether it is ours. Nothing is proposed until the mapping file names it.
 	NameAlone Decision = "name_alone"
 	// Shared: the rule or the file gives its MusicBrainz label to another of ours too.
 	Shared Decision = "claimed_by_several_of_ours"
@@ -270,6 +271,9 @@ type Unsupported struct {
 	Sources []string `json:"sources"`
 	// Theirs are the names of the labels the download has on it.
 	Theirs []string `json:"musicbrainz_labels"`
+	// OtherCandidates are the ids of those with the name of our label that were not
+	// chosen. They hint at an id that the mapping lacks.
+	OtherCandidates []string `json:"on_candidates_not_chosen,omitempty"`
 }
 
 // Sample is a random part of Proposed to check by hand.
@@ -305,6 +309,8 @@ type Counts struct {
 	Unclear         int `json:"order_unclear"`
 	UnclearSameYear int `json:"order_unclear_same_year"`
 	Unsupported     int `json:"stored_and_not_in_download"`
+	// OnOtherCandidate counts those of Unsupported with OtherCandidates.
+	OnOtherCandidate int `json:"stored_and_on_a_candidate_not_chosen"`
 	// OtherStatus counts the missing labels that only pressings of another status
 	// have, such as withdrawn ones or bootlegs. They are in no list.
 	OtherStatus int `json:"only_on_pressings_that_do_not_count"`
