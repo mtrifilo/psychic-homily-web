@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"psychic-homily-backend/internal/services/mbdump"
+	"psychic-homily-backend/internal/services/mbtool"
 )
 
 // Reason says why a missing credit is held back and not proposed.
@@ -14,13 +15,13 @@ type Reason string
 const (
 	// NoID: an artist of ours has the name, and no MusicBrainz id to show that it
 	// is the same act.
-	NoID Reason = "our_artist_has_no_id"
+	NoID = Reason(mbtool.NoID)
 	// SharedID: several of our artists have the id.
-	SharedID Reason = "id_on_several_artists"
+	SharedID = Reason(mbtool.SharedID)
 	// UnknownID: the download lacks the id that our artist with the name has.
-	UnknownID Reason = "artist_id_not_in_download"
+	UnknownID = Reason(mbtool.UnknownID)
 	// Excluded: an exclusion file names the artist.
-	Excluded Reason = "artist_excluded"
+	Excluded = Reason(mbtool.Excluded)
 	// SameName: the album already credits another entry of ours with that name, or
 	// with one that differs only in accents, spaces or punctuation.
 	SameName Reason = "credited_under_the_same_name"
@@ -94,15 +95,7 @@ type Album struct {
 	ReleaseGroupID string `json:"release_group_id"`
 }
 
-type Artist struct {
-	ArtistID uint       `json:"artist_id"`
-	Name     string     `json:"name"`
-	Slug     string     `json:"slug"`
-	NextShow *time.Time `json:"next_show"`
-	// MBID is the stored MusicBrainz id in lower case, which can be an old one, and
-	// is empty without one. A proposal holds only as long as the artist has it.
-	MBID string `json:"musicbrainz_id"`
-}
+type Artist = mbtool.OurArtist
 
 // Credit is one artist of ours that an album of ours lacks.
 type Credit struct {
