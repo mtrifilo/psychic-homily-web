@@ -11,12 +11,8 @@ import (
 	"psychic-homily-backend/internal/services/mbtool"
 )
 
-// ourArtist is one artist of ours. MBID is empty for one without a MusicBrainz
-// id.
-type ourArtist struct {
-	credits.Artist
-	MBID string
-}
+// ourArtist is one artist of ours, by pointer: its place in a map is its identity.
+type ourArtist = credits.Artist
 
 // ourAlbum is one release of ours with the artists it credits.
 type ourAlbum struct {
@@ -32,7 +28,7 @@ type ourCredit struct {
 var (
 	artistsSQL = `
 WITH upcoming AS (` + mbtool.UpcomingSQL("TRUE") + `)
-SELECT a.id AS artist_id, a.name, coalesce(a.slug, '') AS slug, u.next_show, coalesce(a.musicbrainz_artist_id, '') AS mbid
+SELECT a.id AS artist_id, a.name, coalesce(a.slug, '') AS slug, u.next_show, coalesce(a.musicbrainz_artist_id, '') AS mb_id
 FROM artists a LEFT JOIN upcoming u ON u.id = a.id
 ORDER BY u.next_show NULLS LAST, a.id`
 
@@ -52,10 +48,7 @@ ORDER BY ar.release_id, ar.position, ar.artist_id, ar.role`
 // loadOurs reads every artist, in the order of the report, and every release
 // with a release group id, by id, from one state of the database.
 func loadOurs(database *gorm.DB) ([]*ourArtist, []*ourAlbum, error) {
-	var artistRows []struct {
-		credits.Artist `gorm:"embedded"`
-		MBID           string `gorm:"column:mbid"`
-	}
+	var artistRows []credits.Artist
 	var albumRows []credits.Album
 	var creditRows []struct {
 		ReleaseID, ArtistID uint
@@ -73,13 +66,14 @@ func loadOurs(database *gorm.DB) ([]*ourArtist, []*ourAlbum, error) {
 	}
 
 	artists, artistByID := make([]*ourArtist, len(artistRows)), map[uint]*ourArtist{}
-	for i, r := range artistRows {
-		if r.NextShow != nil {
-			at := r.NextShow.UTC()
-			r.NextShow = &at
+	for i := range artistRows {
+		a := &artistRows[i]
+		if a.NextShow != nil {
+			at := a.NextShow.UTC()
+			a.NextShow = &at
 		}
-		artists[i] = &ourArtist{Artist: r.Artist, MBID: mbdump.IDKey(r.MBID)}
-		artistByID[r.ArtistID] = artists[i]
+		a.MBID = mbdump.IDKey(a.MBID)
+		artists[i], artistByID[a.ArtistID] = a, a
 	}
 	albums, albumByID := make([]*ourAlbum, len(albumRows)), map[uint]*ourAlbum{}
 	for i, r := range albumRows {

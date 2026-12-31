@@ -28,7 +28,7 @@ func newCatalog() *catalog {
 }
 
 func (c *catalog) artist(id uint, name, mbid string) *ourArtist {
-	a := &ourArtist{Artist: credits.Artist{ArtistID: id, Name: name}, MBID: mbid}
+	a := &credits.Artist{ArtistID: id, Name: name, MBID: mbid}
 	c.artists = append(c.artists, a)
 	if mbid != "" {
 		c.theirs.Artists[mbid] = mbid
@@ -83,23 +83,23 @@ func TestDecide_ProposesWhoIsMissing(t *testing.T) {
 	c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon", " feat. ", "Star", ", ", "Stranger")
 	c.album(11, []*ourArtist{moon}, "Sun", " / ", "Moon")
 	c.album(12, []*ourArtist{sun, moon, star}, "Sun", " & ", "Moon", " & ", "Star")
-	c.album(13, nil, "Star")
+	c.album(13, []*ourArtist{sun}, "Star", ", ", "Sun")
 	r := c.decide()
 
 	assert.Equal(t, []string{"1 on 11: main", "2 on 10: main", "3 on 10: featured", "3 on 13: main"}, lines(r.Proposed), "by artist, then by album")
 	assert.Empty(t, r.Held)
 	assert.Equal(t, credits.Credit{
-		Album: credits.Album{ReleaseID: 10, Title: "Album", Type: "lp", ReleaseGroupID: "group-10"}, Artist: credits.Artist{ArtistID: 3, Name: "Star"},
-		Role: "featured", Word: "feat.", Position: 2,
-		MusicBrainz: credits.MusicBrainz{ReleaseGroupID: "group-10", Title: "Album", SecondaryTypes: []string{}, Credit: "Sun & Moon feat. Star, Stranger",
+		Album: credits.Album{ReleaseID: 10, Title: "Album", Type: "lp", ReleaseGroupID: "group-10"}, Artist: credits.Artist{ArtistID: 3, Name: "Star", MBID: "star"},
+		Role: "featured", Word: "feat.",
+		MusicBrainz: credits.MusicBrainz{ReleaseGroupID: "group-10", Title: "Album", SecondaryTypes: []string{}, Credit: "Sun & Moon feat. Star, Stranger", Position: 2,
 			ArtistID: "star", Name: "Star", CreditedAs: "Star"},
 		CreditedNow: []credits.CreditedNow{{ArtistID: 1, Name: "Sun", Roles: []string{"main"}, InCredit: true}},
 	}, r.Proposed[2])
 	assert.Equal(t, 1, r.Counts.NotOurs)
-	assert.Equal(t, 5, r.Counts.AlreadyCredited)
-	assert.Equal(t, 3, r.Counts.AlbumsBySeveral)
+	assert.Equal(t, 6, r.Counts.AlreadyCredited)
+	assert.Equal(t, 4, r.Counts.AlbumsBySeveral)
 	assert.Equal(t, map[string]int{"main": 3, "featured": 1}, r.Counts.Proposed.ByRole)
-	assert.Equal(t, map[string]int{"/": 1, "&": 1, "feat.": 1, "": 1}, r.Counts.Proposed.ByWord)
+	assert.Equal(t, map[string]int{"/": 1, "&": 1, "feat.": 1, ",": 1}, r.Counts.Proposed.ByWord)
 	assert.Equal(t, []int{4, 3, 3}, []int{r.Counts.Proposed.Credits, r.Counts.Proposed.Artists, r.Counts.Proposed.Albums})
 }
 
@@ -142,10 +142,26 @@ func TestDecide_HoldsBack(t *testing.T) {
 		}, []string{"2 on 10: main [album_credits_an_unsafe_artist]"}},
 		"an album whose artist MusicBrainz does not credit": {func(c *catalog, sun *ourArtist) {
 			c.album(10, []*ourArtist{sun}, "Moon", " & ", "Star")
-		}, []string{"2 on 10: main [album_credits_differ]"}},
+		}, []string{"2 on 10: main [album_artists_not_confirmed]"}},
 		"an album whose artist has the name and another id": {func(c *catalog, _ *ourArtist) {
 			c.album(10, []*ourArtist{c.artist(3, "Star", "other-star")}, "Moon", " & ", "Star")
-		}, []string{"2 on 10: main [album_credits_differ]"}},
+		}, []string{"2 on 10: main [album_artists_not_confirmed]"}},
+		"an album known by a name alone": {func(c *catalog, _ *ourArtist) {
+			c.album(10, []*ourArtist{c.artist(3, "The Star", "")}, "the star", " & ", "Moon")
+		}, []string{"2 on 10: main [album_artists_not_confirmed]"}},
+		"an album that credits nobody": {func(c *catalog, _ *ourArtist) {
+			c.album(10, nil, "Moon")
+		}, []string{"2 on 10: main [album_artists_not_confirmed]"}},
+		"an excluded artist with the id of another act": {func(c *catalog, sun *ourArtist) {
+			c.artist(3, "Star", "other-star")
+			c.excluded.artists[3] = []string{"wrong act"}
+			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Star")
+		}, []string{"3 on 10: main [artist_excluded]"}},
+		"an artist with an id that the download lacks": {func(c *catalog, sun *ourArtist) {
+			c.artist(3, "Star", "gone-star")
+			delete(c.theirs.Artists, "gone-star")
+			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Star")
+		}, []string{"3 on 10: main [artist_id_not_in_download]"}},
 		"one whose namesake the album credits": {func(c *catalog, sun *ourArtist) {
 			c.album(10, []*ourArtist{sun, c.artist(3, "MOON", "")}, "Sun", " & ", "Moon")
 		}, []string{"2 on 10: main [credited_under_the_same_name]"}},
@@ -176,7 +192,7 @@ func TestDecide_HoldsBack(t *testing.T) {
 		"with every reason, the first first": {func(c *catalog, sun *ourArtist) {
 			c.excluded.artists[2] = []string{"wrong act"}
 			c.album(10, []*ourArtist{sun}, "Moon", " with ", "Star").SecondaryTypes = []string{"Compilation"}
-		}, []string{"2 on 10:  [artist_excluded album_credits_differ compilation unclear_joining_word]"}},
+		}, []string{"2 on 10:  [artist_excluded album_artists_not_confirmed compilation unclear_joining_word]"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newCatalog()
@@ -192,13 +208,29 @@ func TestDecide_HoldsBack(t *testing.T) {
 	}
 }
 
-func TestDecide_AnAlbumCreditedByNameAloneIsNoMismatch(t *testing.T) {
+func TestDecide_NamesASecondEntryBesideTheProposal(t *testing.T) {
 	c := newCatalog()
+	sun := c.artist(1, "Sun", "sun")
 	c.artist(2, "Moon", "moon")
-	c.album(10, []*ourArtist{c.artist(1, "The Sun", "")}, "the sun", " & ", "Moon")
+	c.artist(3, "MOON", "")
+	c.artist(4, "Moon", "another-moon")
+	c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon")
 	r := c.decide()
 	assert.Equal(t, []string{"2 on 10: main"}, lines(r.Proposed))
-	assert.False(t, r.Proposed[0].CreditedNow[0].InCredit)
+	assert.Equal(t, []credits.Namesake{{ArtistID: 3, Name: "MOON"}}, r.Proposed[0].Namesakes, "one with the id of another act is another act")
+	assert.Equal(t, 1, r.Counts.Proposed.WithNamesake)
+	assert.Empty(t, r.Held)
+}
+
+func TestDecide_AHeldWordIsNotTheOneThatGivesTheRole(t *testing.T) {
+	c := newCatalog()
+	sun := c.artist(1, "Sun", "sun")
+	c.artist(2, "Moon", "moon")
+	c.album(10, []*ourArtist{sun}, "Sun", " | ", "Star", " feat. ", "Moon")
+	r := c.decide()
+	assert.Equal(t, []string{"2 on 10: featured [unconfirmed_joining_word]"}, lines(r.Held))
+	assert.Equal(t, []string{"feat.", "|"}, []string{r.Held[0].Word, r.Held[0].HeldWord})
+	assert.Equal(t, map[string]int{"|": 1}, r.Counts.HeldWords[credits.UnconfirmedWord])
 }
 
 func TestDecide_JointEntry(t *testing.T) {
@@ -207,22 +239,24 @@ func TestDecide_JointEntry(t *testing.T) {
 	c.artist(2, "Sun", "sun")
 	c.artist(3, "Moon", "moon")
 	c.album(10, []*ourArtist{joint}, "Sun", " & ", "Moon")
+	c.artist(4, "Star", "star")
 	c.album(11, []*ourArtist{joint}, "Sun and Moon")
+	c.album(12, []*ourArtist{joint}, "Sun", " & ", "Moon", " feat. ", "Star")
 	r := c.decide()
-	assert.Equal(t, []string{"2 on 10: main", "3 on 10: main"}, lines(r.Proposed), "both real artists")
+	assert.Equal(t, []string{"2 on 10: main", "2 on 12: main", "3 on 10: main", "3 on 12: main", "4 on 12: featured"}, lines(r.Proposed), "the real artists and the guest")
 	require.Len(t, r.JointEntries, 1)
 	assert.Equal(t, uint(1), r.JointEntries[0].ArtistID)
-	assert.Len(t, r.JointEntries[0].Albums, 1, "a band with such a name is no joint entry")
-	assert.Equal(t, 1, r.Counts.AlbumsOfJointEntry)
+	assert.Len(t, r.JointEntries[0].Albums, 2, "a band with such a name is no joint entry")
+	assert.Equal(t, 2, r.Counts.AlbumsOfJointEntry)
 }
 
 func TestIsJointEntry(t *testing.T) {
 	album := newCatalog().album(10, nil, "Sun", " & ", "Sun Moon", " feat. ", "東京")
 	for name, want := range map[string]bool{
 		"Sun & Sun Moon & 東京": true, "Sun Moon, Sun feat. 東京": true, "Sun Moon with Sun/東京": true,
-		"Sun": false, "Sun & Sun Moon": false, "Sun & Sun Moon & 東京 Trio": false, "Sun Sun Moon 東京": false, "The Sun & Sun Moon & 東京": false,
+		"Sun & Sun Moon": true, "Sun, Sun Moon, & 東京": true, "Sun vs Sun Moon": true, "Sun": false, "Sun Moon": false, "Sun & Moon": false, "Sun & Sun Moon & 東京 Trio": false, "Sun Sun Moon 東京": false, "The Sun & Sun Moon & 東京": false,
 	} {
-		assert.Equal(t, want, isJointEntry(&ourArtist{Artist: credits.Artist{Name: name}}, album), name)
+		assert.Equal(t, want, isJointEntry(&credits.Artist{Name: name}, album), name)
 	}
 }
 
@@ -245,7 +279,7 @@ func TestIsJointEntry_ByCreditedNamesOfAnotherLength(t *testing.T) {
 	album := newCatalog().album(10, nil, "Sun Moon", " & ", "Sun Ra Arkestra")
 	album.Credits[1].CreditedAs = "Sun"
 	for _, name := range []string{"Sun Moon & Sun", "Sun Moon and Sun Ra Arkestra"} {
-		assert.True(t, isJointEntry(&ourArtist{Artist: credits.Artist{Name: name}}, album), name)
+		assert.True(t, isJointEntry(&credits.Artist{Name: name}, album), name)
 	}
 }
 
@@ -260,7 +294,7 @@ func TestDecide_AnArtistWithoutAnIDNeedsTheSameName(t *testing.T) {
 	c := newCatalog()
 	c.artist(1, "Ni/Co", "")
 	c.artist(2, "Trio", "")
-	c.album(10, nil, "Nico", " & ", "Trio 東京")
+	c.album(10, []*ourArtist{c.artist(3, "Sun", "sun")}, "Nico", " & ", "Trio 東京")
 	r := c.decide()
 	assert.Empty(t, r.Held)
 	assert.Equal(t, 2, r.Counts.NotOurs)
@@ -309,7 +343,7 @@ func TestDecide_CountsWhatCannotBeRead(t *testing.T) {
 	delete(c.theirs.Albums, "group-10")
 	r := c.decide()
 	assert.Equal(t, []uint{98, 99}, r.ExcludedGone)
-	assert.Equal(t, []uint{77}, r.ExcludedReleasesGone)
+	assert.Equal(t, []uint{77}, r.ExcludedReleasesUnread)
 	assert.Equal(t, 1, r.Counts.ArtistIDsUnknown)
 	assert.Equal(t, 1, r.Counts.AlbumsNotInDownload)
 	assert.Equal(t, []credits.Album{c.albums[0].Album}, r.NotInDownload)
@@ -335,8 +369,8 @@ func TestCount_TellsUpcomingShowsApart(t *testing.T) {
 	show := time.Now()
 	r := credits.Report{
 		Proposed: []credits.Credit{{Artist: credits.Artist{ArtistID: 1, NextShow: &show}, Role: "main"}, {Artist: credits.Artist{ArtistID: 2}, Role: "main"}},
-		Held: []credits.Credit{{Artist: credits.Artist{ArtistID: 1, NextShow: &show}, Word: "with", Reasons: []credits.Reason{credits.UnclearWord}},
-			{Word: "with", Reasons: []credits.Reason{credits.Excluded, credits.UnclearWord}}},
+		Held: []credits.Credit{{Artist: credits.Artist{ArtistID: 1, NextShow: &show}, HeldWord: "with", Reasons: []credits.Reason{credits.UnclearWord}},
+			{HeldWord: "with", Reasons: []credits.Reason{credits.Excluded, credits.UnclearWord}}},
 	}
 	count(&r)
 	assert.Equal(t, 2, r.Counts.Proposed.Credits)

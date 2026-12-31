@@ -25,9 +25,11 @@
 // A missing credit is also held back when the id of the artist is on several of
 // our artists, when the artist or the album is excluded, when the album credits
 // another entry with the same name, when an artist the album has now is unsafe in
-// that way or none of them is in MusicBrainz's credit, and when the album is a
-// compilation.
-// An artist of ours with a credited name and no id is listed, never proposed.
+// that way or none of them is confirmed by MusicBrainz's credit, and when the
+// album is a compilation.
+// An artist of ours with a credited name but no id, or an id that is not to be
+// trusted, is listed and never proposed: as held back, or beside the proposal when
+// another artist of ours has the credited id.
 // Various Artists and MusicBrainz's other special-purpose artists are passed
 // over. A credit the album has keeps its role.
 //
@@ -134,7 +136,8 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	if err != nil {
 		return err
 	}
-	r := credits.Report{DryRun: true, GeneratedAt: time.Now().UTC(), ExclusionFiles: opts.excludePaths, ReleaseExclusionFiles: opts.excludeReleasePaths, Upcoming: mbtool.UpcomingRule, Rules: rules}
+	r := credits.Report{DryRun: true, GeneratedAt: time.Now().UTC(), ExclusionFiles: opts.excludePaths, ReleaseExclusionFiles: opts.excludeReleasePaths,
+		LinkExclusions: excluded.LinkEntries, Upcoming: mbtool.UpcomingRule, Rules: rules}
 	r.Download.Directory, r.Download.ExportedAt = opts.dumpDir, dump.ExportedAt.UTC()
 	if r.Database, err = mbtool.Target(database, environment); err != nil {
 		return err

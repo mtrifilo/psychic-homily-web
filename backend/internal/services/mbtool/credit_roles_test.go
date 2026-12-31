@@ -77,7 +77,7 @@ func TestReadCredit_UnconfirmedWords(t *testing.T) {
 }
 
 func TestJoinsNames(t *testing.T) {
-	for text, want := range map[string]bool{" & ": true, " With ": true, "|": true, " feat. ": true, " presents ": false, "": false, " trio & ": false} {
+	for text, want := range map[string]bool{" & ": true, " With ": true, "|": true, " feat. ": true, ", and ": true, " vs ": true, " presents ": false, "": false, " trio & ": false} {
 		assert.Equal(t, want, JoinsNames(text), text)
 	}
 }

@@ -29,7 +29,8 @@ var rules = []string{
 	"| and ; are not part of the decided rule. The credits with one are held as unconfirmed_joining_word, with the role they would get if these joined equals.",
 	"Compilations are held apart: whether an artist on one is credited like on an album is not decided.",
 	"A joint entry of ours, such as one named \"A & B\", is left as it is. The real artists are proposed beside it.",
-	"our_artist_has_no_id: the name alone does not show that it is the same act. Nothing is said about artists that we have under another name.",
+	"our_artist_has_no_id: the name alone does not show that it is the same act. Nothing is said about artists that we have under another name, or with the name and the id of another act.",
+	"namesakes are our other artists with the name and no id to trust. One can be a second entry for the act, to be joined first.",
 }
 
 // count fills in the counts of what r lists.
@@ -49,7 +50,7 @@ func count(r *credits.Report) {
 			c.HeldUpcoming[first]++
 		}
 		if words := c.HeldWords[first]; words != nil {
-			words[held.Word]++
+			words[held.HeldWord]++
 		}
 		for _, reason := range held.Reasons {
 			c.HeldAny[reason]++
@@ -69,6 +70,9 @@ func group(proposed []credits.Credit) credits.Group {
 		}
 		if c.MusicBrainz.TitleDiffers {
 			g.TitleDiffers++
+		}
+		if len(c.Namesakes) > 0 {
+			g.WithNamesake++
 		}
 	}
 	g.Artists, g.Albums = len(artists), len(albums)
@@ -103,7 +107,7 @@ func printReport(w io.Writer, r credits.Report) {
 		c.AlbumsBySeveral, c.AlbumsByVarious, c.AlbumsOfJointEntry)
 	mbtool.Say(w, "Credits of MusicBrainz that the album has: %d, for artists we do not have: %d\n", c.AlreadyCredited, c.NotOurs)
 	mbtool.Say(w, "Artist ids of ours that the download lacks: %d\n", c.ArtistIDsUnknown)
-	mbtool.Say(w, "Excluded artists that this database does not have: %d, excluded albums that it does not have with an id: %d\n", len(r.ExcludedGone), len(r.ExcludedReleasesGone))
+	mbtool.Say(w, "Excluded artists that this database does not have: %d, excluded albums not looked at: %d\n", len(r.ExcludedGone), len(r.ExcludedReleasesUnread))
 	mbtool.Say(w, "Credits we have in another role, left as they are (ours, theirs):")
 	printCounts(w, c.RolesDiffer)
 	printGroup(w, "Proposed", c.Proposed)
@@ -148,8 +152,8 @@ func printReport(w io.Writer, r credits.Report) {
 }
 
 func printGroup(w io.Writer, title string, g credits.Group) {
-	mbtool.Say(w, "\n%s: %d credits, %d artists, %d albums; another name in MusicBrainz: %d, another title: %d\n    role:",
-		title, g.Credits, g.Artists, g.Albums, g.NameDiffers, g.TitleDiffers)
+	mbtool.Say(w, "\n%s: %d credits, %d artists, %d albums; another name in MusicBrainz: %d, another title: %d, with a namesake of ours: %d\n    role:",
+		title, g.Credits, g.Artists, g.Albums, g.NameDiffers, g.TitleDiffers, g.WithNamesake)
 	printCounts(w, g.ByRole)
 	mbtool.Say(w, "    joining word:")
 	printCounts(w, g.ByWord)

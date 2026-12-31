@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"slices"
+
+	catalogm "psychic-homily-backend/internal/models/catalog"
 )
 
 // WholeArtist is the field of an Exclusion that covers everything of the artist.
@@ -23,6 +25,15 @@ type Exclusion struct {
 	Reason   string `json:"reason"`
 }
 
+// excludable are the values of Exclusion.Field.
+var excludable = func() []string {
+	fields := []string{WholeArtist}
+	for _, link := range LinkColumns(catalogm.Social{}) {
+		fields = append(fields, link.Field)
+	}
+	return fields
+}()
+
 // Exclusions are the entries of one or more files.
 type Exclusions struct {
 	// Artists gives the reasons by artist, each once, for the entries on a whole
@@ -32,15 +43,15 @@ type Exclusions struct {
 	LinkEntries int
 }
 
-// ReadExclusions reads files of Exclusion. An entry without an artist or a field
-// is refused: it is likely from a file of another shape, whose artists would be
-// dropped without a word.
+// ReadExclusions reads files of Exclusion. An entry without an artist or with an
+// unknown field is refused, since the artist somebody meant to exclude would be
+// trusted without a word.
 func ReadExclusions(paths []string) (Exclusions, error) {
 	out := Exclusions{Artists: map[uint][]string{}}
 	err := readLists(paths, func(e Exclusion) error {
 		switch {
-		case e.ArtistID == 0 || e.Field == "":
-			return fmt.Errorf("an exclusion needs an artist_id and a field, %q for the whole artist", WholeArtist)
+		case e.ArtistID == 0 || !slices.Contains(excludable, e.Field):
+			return fmt.Errorf("an exclusion needs an artist_id, and a field that is one of %q", excludable)
 		case e.Field != WholeArtist:
 			out.LinkEntries++
 		default:

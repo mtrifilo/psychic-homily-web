@@ -38,10 +38,14 @@ func joinWord(phrase string) string {
 }
 
 // JoinsNames reports whether text can stand between two names, whatever roles it
-// gives them. That is wider than the rule, which leaves "with" to a person.
+// gives them. That is wider than joinKinds: it gives nobody a role.
 func JoinsNames(text string) bool {
 	word := joinWord(text)
-	return word == "with" || joinKinds[word] != joinUnclear
+	switch word {
+	case "with", ", and", ", &", "vs", "feat", "ft":
+		return true
+	}
+	return joinKinds[word] != joinUnclear
 }
 
 // CreditRole is what a credit says of one of its artists.

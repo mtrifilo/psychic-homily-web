@@ -45,10 +45,12 @@ func TestReadExclusions(t *testing.T) {
 	assert.Empty(t, none.Artists)
 
 	for name, body := range map[string]string{
-		"no field":     `[{"artist_id": 1, "match": {"verdict": "MATCH_WRONG"}}]`,
-		"no artist":    `[{"field": "*"}]`,
-		"empty":        `[]`,
-		"another kind": `{"artist_id": 1, "field": "*"}`,
+		"no field":      `[{"artist_id": 1, "match": {"verdict": "MATCH_WRONG"}}]`,
+		"a wrong field": `[{"artist_id": 1, "field": "all"}]`,
+		"a space more":  `[{"artist_id": 1, "field": "* "}]`,
+		"no artist":     `[{"field": "*"}]`,
+		"empty":         `[]`,
+		"another kind":  `{"artist_id": 1, "field": "*"}`,
 	} {
 		_, err := ReadExclusions([]string{first, write(name, body)})
 		assert.Error(t, err, name)
