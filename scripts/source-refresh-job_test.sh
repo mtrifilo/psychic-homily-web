@@ -67,8 +67,8 @@
 # touches nothing outside its own mktemp -d and needs no network and no
 # credential.
 
-# With pipefail, a pipe into grep -q fails at random: grep stops at its match and
-# the writer gets a broken pipe. Give grep -q a here-string.
+# With pipefail, printf of several lines into grep -q fails at random: grep stops
+# at its match and printf gets a broken pipe. Give grep -q a here-string.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
