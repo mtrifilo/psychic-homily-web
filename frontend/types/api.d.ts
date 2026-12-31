@@ -16431,6 +16431,11 @@ export interface components {
              * @description 0-based place on the whole bill, artists included. To build the bill, take artists in order and insert each text act at its position, lowest position first.
              */
             position: number;
+            /**
+             * Format: int64
+             * @description The place somebody gave the act. Null when nobody did, which bills it after everyone else, also once the bill grows. To save a text act unchanged, send this as its position, or no position when it is null.
+             */
+            stated_position: number | null;
         };
         ShowTimelineEntry: {
             city: string;

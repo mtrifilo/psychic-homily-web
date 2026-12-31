@@ -217,6 +217,25 @@ afterEach(() => {
 })
 
 describe('generateMetadata', () => {
+  it.each([
+    ['a party night', { artists: [], is_party_night: true }, 'Gimme Gimme Disco at The Rebel Lounge'],
+    ['a concert with no lineup yet', { artists: [], is_party_night: false }, 'Gimme Gimme Disco live at The Rebel Lounge'],
+    [
+      'a marked show with an artist',
+      { artists: [{ name: 'Sample Band', slug: 'sample-band', is_headliner: true, socials: {} }], is_party_night: true },
+      'Sample Band live at The Rebel Lounge',
+    ],
+  ])('says "live" for concerts only: %s', async (_name, overrides, opening) => {
+    fetchMock.mockResolvedValueOnce(
+      okResponse(buildShow({ title: 'Gimme Gimme Disco', description: null, ...overrides }))
+    )
+
+    const meta = await generateMetadata({ params: Promise.resolve({ slug: 'test-show' }) })
+
+    expect(meta.description?.startsWith(`${opening} in `)).toBe(true)
+    expect(meta.openGraph?.description).toBe(meta.description)
+  })
+
   it('uses "{headliner} at {venue}, {city} · {Mon D}" as the title when it fits', async () => {
     fetchMock.mockResolvedValueOnce(
       okResponse(

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   billNameTexts,
   billView,
+  isPartyNight,
   sentenceBill,
   showHeadline,
   showLeadName,
@@ -212,5 +213,15 @@ describe('the names other surfaces print', () => {
       { name: 'DJ Bemo Rouge' },
     ])
     expect(sentenceBill({ title: '', artists: [] })).toEqual([])
+  })
+})
+
+describe('isPartyNight', () => {
+  it('needs the mark and a bill without an artist', () => {
+    expect(isPartyNight({ is_party_night: true, artists: [] })).toBe(true)
+    expect(isPartyNight({ is_party_night: true, artists: null })).toBe(true)
+    expect(isPartyNight({ is_party_night: true, artists: [one] })).toBe(false)
+    expect(isPartyNight({ is_party_night: false, artists: [] })).toBe(false)
+    expect(isPartyNight({ artists: [] })).toBe(false)
   })
 })

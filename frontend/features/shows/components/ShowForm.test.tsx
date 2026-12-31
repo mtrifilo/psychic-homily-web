@@ -82,8 +82,11 @@ vi.mock('../hooks/useShowUpdate', () => ({
 // `showDropdown && filteredArtists.length > 0`, so an empty result would
 // suppress the canary state the PSY-724 test relies on.
 vi.mock('@/features/artists/hooks/useArtistSearch', () => ({
-  useArtistSearch: () => ({
-    data: { artists: [{ id: 999, name: 'Match', city: 'Phoenix', state: 'AZ' }] },
+  // No query, no data: the real hook is off for an empty one.
+  useArtistSearch: ({ query }: { query: string }) => ({
+    data: query
+      ? { artists: [{ id: 999, name: 'Match', city: 'Phoenix', state: 'AZ' }] }
+      : undefined,
     isLoading: false,
   }),
 }))
@@ -2210,5 +2213,310 @@ describe('ShowForm: a local time the venue does not have', () => {
       screen.queryByText(/this time does not exist on this date/i)
     ).not.toBeInTheDocument()
     expect(mockShowSubmit.mutate).not.toHaveBeenCalled()
+  })
+})
+
+describe('ShowForm: name-only acts and party nights', () => {
+  const NAME_ONLY = 'Name only, no artist page'
+  const PARTY = 'This is a party or dance night'
+  const box = (name: string) => screen.queryByRole('checkbox', { name })
+  const nameInput = (row = 0) =>
+    screen.getAllByPlaceholderText('Enter artist name')[row]
+  const setTitle = (user: ReturnType<typeof userEvent.setup>, title: string) =>
+    user.type(screen.getByLabelText('Show Title (Optional)'), title)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resetMockState()
+  })
+
+  async function fillVenueAndDate(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(screen.getByLabelText(/^Venue$/i), 'Sample Hall')
+    await user.type(screen.getByLabelText(/^City$/i), 'Phoenix')
+    await user.type(screen.getByLabelText(/^State$/i), 'AZ')
+    fireSet(screen.getByLabelText(/^Date$/i) as HTMLInputElement, futureDate())
+  }
+
+  /** Submits, and answers the request body as it goes on the wire. */
+  async function submitted(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: /submit show/i }))
+    await waitFor(() => expect(mockShowSubmit.mutate).toHaveBeenCalledTimes(1))
+    return JSON.parse(JSON.stringify(mockShowSubmit.mutate.mock.calls[0][0]))
+  }
+
+  async function saved(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await waitFor(() => expect(mockShowUpdate.mutate).toHaveBeenCalledTimes(1))
+    return JSON.parse(
+      JSON.stringify(mockShowUpdate.mutate.mock.calls[0][0])
+    ).updates
+  }
+
+  it('submits a party that names nobody', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await setTitle(user, 'Gimme Gimme Disco')
+    await user.type(screen.getByLabelText('Kind of night (optional)'), 'dance party')
+    await user.click(box(PARTY)!)
+    await fillVenueAndDate(user)
+
+    expect(await submitted(user)).toMatchObject({
+      title: 'Gimme Gimme Disco',
+      artists: [],
+      night_kind: 'dance party',
+      is_party_night: true,
+    })
+  })
+
+  it('stores a ticked name as text, with its kind and without role or Instagram', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    expect(box(NAME_ONLY)).toBeNull()
+
+    await user.type(nameInput(), 'DJ Bemo Rouge')
+    expect(screen.getByLabelText('Instagram Handle (Optional)')).toBeInTheDocument()
+    expect(box(PARTY)).toBeNull()
+
+    await user.click(box(NAME_ONLY)!)
+    expect(screen.queryByLabelText('Instagram Handle (Optional)')).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Bill role 1' })).toBeNull()
+    await user.type(screen.getByLabelText('Kind (optional)'), 'DJ set')
+    await user.click(box(PARTY)!)
+    await setTitle(user, 'Emo Night')
+    await fillVenueAndDate(user)
+
+    expect(await submitted(user)).toMatchObject({
+      artists: [],
+      text_acts: [{ name: 'DJ Bemo Rouge', kind: 'DJ set' }],
+      is_party_night: true,
+    })
+  })
+
+  it('brings the bill role back with its value when the box is unticked', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.type(nameInput(), 'DJ Bemo Rouge')
+    await user.click(screen.getByRole('combobox', { name: 'Bill role 1' }))
+    await user.click(await screen.findByRole('option', { name: 'DJ' }))
+    await user.click(box(NAME_ONLY)!)
+    await user.click(box(NAME_ONLY)!)
+    expect(
+      screen.getByRole('combobox', { name: 'Bill role 1' })
+    ).toHaveTextContent('DJ')
+  })
+
+  it('makes a ticked name an artist once a real artist is chosen', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.type(nameInput(), 'Mat')
+    await user.click(box(NAME_ONLY)!)
+    await user.type(screen.getByLabelText('Kind (optional)'), 'host')
+    await user.type(nameInput(), 'c')
+    fireEvent.mouseDown(await screen.findByRole('option', { name: /Match/ }))
+
+    expect(box(NAME_ONLY)).toBeNull()
+    expect(screen.queryByLabelText('Kind (optional)')).toBeNull()
+    await fillVenueAndDate(user)
+    const body = await submitted(user)
+    expect(body.artists).toMatchObject([{ id: 999, name: 'Match' }])
+    expect(body).not.toHaveProperty('text_acts')
+  })
+
+  it('keeps a ticked name as text when it equals an artist nobody picked', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.type(nameInput(), 'Matc')
+    await user.click(box(NAME_ONLY)!)
+    await user.type(nameInput(), 'h{Enter}')
+    expect(box(NAME_ONLY)).toBeChecked()
+    await setTitle(user, 'Emo Night')
+    await fillVenueAndDate(user)
+    const body = await submitted(user)
+    expect(body.artists).toEqual([])
+    expect(body.text_acts).toEqual([{ name: 'Match' }])
+  })
+
+  it('still offers name only for a typed name that equals an artist', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.type(nameInput(), 'Match{Enter}')
+    // Matched: an artist has no Instagram field here, and hides the party box.
+    expect(screen.queryByLabelText('Instagram Handle (Optional)')).toBeNull()
+    expect(box(PARTY)).toBeNull()
+
+    await user.click(box(NAME_ONLY)!)
+    // Past the delay after which leaving the name field matches it.
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(box(NAME_ONLY)).toBeChecked()
+    expect(box(PARTY)).not.toBeNull()
+    await setTitle(user, 'Emo Night')
+    await fillVenueAndDate(user)
+    const body = await submitted(user)
+    expect(body.artists).toEqual([])
+    expect(body.text_acts).toEqual([{ name: 'Match' }])
+  })
+
+  it('keeps a picked artist, without the box, after the name field is left', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.type(nameInput(), 'Mat')
+    fireEvent.mouseDown(await screen.findByRole('option', { name: /Match/ }))
+    await user.tab()
+    // Past the delay after which leaving the name field settles it.
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(box(NAME_ONLY)).toBeNull()
+    expect(screen.queryByLabelText('Instagram Handle (Optional)')).toBeNull()
+  })
+
+  it('bills a typed name that equals an artist as that artist when left alone', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.type(nameInput(), 'Match{Enter}')
+    await fillVenueAndDate(user)
+    const body = await submitted(user)
+    expect(body.artists).toMatchObject([{ id: 999, name: 'Match' }])
+    expect(body).not.toHaveProperty('text_acts')
+  })
+
+  it('does not undo a bill somebody else adds while the form is open', async () => {
+    const user = userEvent.setup()
+    const host = { name: 'Host', kind: null, position: 0, stated_position: 0 }
+    const opened = makeShow({ title: 'Film Music', artists: [], text_acts: [host], night_kind: null, is_party_night: false })
+    const { rerender } = renderWithProviders(<ShowForm mode="edit" initialData={opened} />)
+    await user.type(screen.getByLabelText(/^Description/i), 'Doors at seven')
+    rerender(
+      <ShowForm
+        mode="edit"
+        initialData={{
+          ...opened,
+          text_acts: [host, { ...host, name: 'DJ', position: 1, stated_position: 1 }],
+          night_kind: 'karaoke',
+          is_party_night: true,
+        }}
+      />
+    )
+    const updates = await saved(user)
+    expect(updates).not.toHaveProperty('text_acts')
+    expect(updates).not.toHaveProperty('night_kind')
+    expect(updates).not.toHaveProperty('is_party_night')
+  })
+
+  it('accepts a blank bill once the named row beside it is gone', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.click(screen.getByRole('button', { name: /add another artist/i }))
+    await user.type(nameInput(1), 'New Band')
+    await setTitle(user, 'Gimme Gimme Disco')
+    await fillVenueAndDate(user)
+    await user.click(screen.getByRole('button', { name: /submit show/i }))
+    expect(await screen.findByText('Artist name is required')).toBeInTheDocument()
+
+    await user.click(screen.getAllByRole('button', { name: 'Remove artist' })[1])
+    expect(screen.queryByText('Artist name is required')).toBeNull()
+    expect((await submitted(user)).artists).toEqual([])
+  })
+
+  it('does not send the party mark once an artist joins, and keeps the tick', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.click(box(PARTY)!)
+    await user.type(nameInput(), 'New Band')
+    expect(box(PARTY)).toBeNull()
+    await user.clear(nameInput())
+    expect(box(PARTY)).toBeChecked()
+    await user.type(nameInput(), 'New Band')
+    await fillVenueAndDate(user)
+    expect(await submitted(user)).not.toHaveProperty('is_party_night')
+  })
+
+  it('refuses a show with neither, and accepts it once an artist is added', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await fillVenueAndDate(user)
+    await user.click(screen.getByRole('button', { name: /submit show/i }))
+    expect(
+      await screen.findByText('Add an artist or a show title.')
+    ).toBeInTheDocument()
+    expect(mockShowSubmit.mutate).not.toHaveBeenCalled()
+
+    await user.type(nameInput(), 'New Band')
+    expect((await submitted(user)).artists).toHaveLength(1)
+  })
+
+  it('refuses a name-only bill without a title', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.type(nameInput(), 'DJ Bemo Rouge')
+    await user.click(box(NAME_ONLY)!)
+    await fillVenueAndDate(user)
+    await user.click(screen.getByRole('button', { name: /submit show/i }))
+    expect(
+      await screen.findByText('Add an artist or a show title.')
+    ).toBeInTheDocument()
+  })
+
+  it('still refuses a blank row beside a named one', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.type(nameInput(), 'New Band')
+    await user.click(screen.getByRole('button', { name: /add another artist/i }))
+    await fillVenueAndDate(user)
+    await user.click(screen.getByRole('button', { name: /submit show/i }))
+    expect(await screen.findByText('Artist name is required')).toBeInTheDocument()
+    expect(mockShowSubmit.mutate).not.toHaveBeenCalled()
+  })
+
+  it('sends no new key for an ordinary show', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.type(nameInput(), 'New Band')
+    await fillVenueAndDate(user)
+    const body = await submitted(user)
+    expect(Object.keys(body).sort()).toEqual(
+      ['artists', 'city', 'event_date', 'state', 'venues']
+    )
+    expect(body.artists).toEqual([
+      { name: 'New Band', is_headliner: true, set_type: 'headliner' },
+    ])
+  })
+
+  it('sends no new key for an untouched edit of an ordinary show', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(
+      <ShowForm
+        mode="edit"
+        initialData={makeShow({ text_acts: [], night_kind: null, is_party_night: false })}
+      />
+    )
+    const updates = await saved(user)
+    for (const key of ['text_acts', 'night_kind', 'is_party_night']) {
+      expect(updates).not.toHaveProperty(key)
+    }
+  })
+
+  it('opens a stored party night with its box ticked and saves it as it was', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(
+      <ShowForm
+        mode="edit"
+        initialData={makeShow({
+          artists: [],
+          text_acts: [
+            { name: 'DJ Bemo Rouge', kind: null, position: 0, stated_position: null },
+          ],
+          night_kind: 'dance party',
+          is_party_night: true,
+        })}
+      />
+    )
+    expect(box(PARTY)).toBeChecked()
+    expect(box(NAME_ONLY)).toBeChecked()
+    expect(screen.getByLabelText('Kind of night (optional)')).toHaveValue('dance party')
+
+    const updates = await saved(user)
+    expect(updates).toMatchObject({ artists: [] })
+    expect(updates).not.toHaveProperty('text_acts')
+    expect(updates).not.toHaveProperty('night_kind')
+    expect(updates).not.toHaveProperty('is_party_night')
   })
 })
