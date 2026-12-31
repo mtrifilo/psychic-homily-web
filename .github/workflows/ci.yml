@@ -133,6 +133,7 @@ jobs:
           scripts/traffic-snapshot_test.sh
           scripts/check_pr_test_record_test.sh
           scripts/record_production_release_test.sh
+          scripts/compare-settings_test.sh
 
       # Sub-second. Graph Layout Tests validates the pin too, on its way to the
       # version it consumes, but is not a required check; a bad pin must block a
