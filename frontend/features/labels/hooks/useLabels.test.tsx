@@ -62,6 +62,17 @@ describe('useLabels', () => {
     expect(mockApiRequest).toHaveBeenCalledWith('/labels?status=active', { method: 'GET' })
   })
 
+  it('asks for one page', async () => {
+    mockApiRequest.mockResolvedValueOnce({ labels: [], count: 0, total: 0 })
+
+    const { result } = renderHook(() => useLabels({ limit: 50, offset: 100 }), {
+      wrapper: createWrapper(),
+    })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    expect(mockApiRequest).toHaveBeenCalledWith('/labels?limit=50&offset=100', { method: 'GET' })
+  })
+
   it('includes city and state in query params', async () => {
     mockApiRequest.mockResolvedValueOnce({ labels: [], count: 0 })
 

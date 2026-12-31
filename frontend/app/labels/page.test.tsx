@@ -42,7 +42,7 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/labels',
 }))
 
-import LabelsPage, { HydratedLabelList } from './page'
+import LabelsPage, { HydratedLabelList, metadata } from './page'
 import { LabelList } from '@/features/labels/components/LabelList'
 import {
   LABEL_LIST_FIRST_SCREEN_DEFEATING_PARAMS,
@@ -50,6 +50,7 @@ import {
   LABEL_LIST_FIRST_SCREEN_URL,
 } from '@/features/labels/listFirstScreen'
 import { labelQueryKeys } from '@/features/labels/api'
+import { LIST_PAGE_SIZE } from '@/components/shared/paginationChrome'
 
 
 const labelsPayload = {
@@ -76,6 +77,7 @@ const labelsPayload = {
     },
   ],
   count: 2,
+  total: 124,
 }
 
 const renderBoundary = (
@@ -118,6 +120,18 @@ describe('/labels server-seeded first screen', () => {
     expect(html).not.toContain(LOADER)
   })
 
+  it('server-renders the total and the page links', async () => {
+    const html = serverRender(await renderBoundary())
+
+    expect(html).toContain('href="/labels?page=2"')
+    expect(html).toContain('href="/labels?page=3"')
+    expect(html).toContain('Showing 1–50 of 124')
+  })
+
+  it('declares the list root canonical', () => {
+    expect(metadata.alternates.canonical).toBe('https://psychichomily.com/labels')
+  })
+
   it('renders the list with its loader when the read fails, rather than throwing', async () => {
     fetchListPayload.mockResolvedValue(null)
 
@@ -129,6 +143,7 @@ describe('/labels server-seeded first screen', () => {
   })
 
   it.each([
+    ['page', '2'],
     ['status', 'active'],
     ['tags', 'shoegaze'],
     ['tag_match', 'any'],
@@ -206,10 +221,13 @@ describeCachedListFallback({
         state: undefined,
         tags: undefined,
         tagMatch: 'all',
+        limit: LIST_PAGE_SIZE,
+        offset: 0,
       }),
       {
         labels: [{ ...labelsPayload.labels[0], id: 9, name: 'Gone', slug: 'gone-records', status: 'defunct' }],
         count: 1,
+        total: 1,
       },
     ],
     row: 'href="/labels/gone-records"',

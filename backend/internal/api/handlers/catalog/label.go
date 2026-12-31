@@ -67,19 +67,25 @@ func (h *LabelHandler) SearchLabelsHandler(ctx context.Context, req *SearchLabel
 // ============================================================================
 
 // ListLabelsRequest represents the request for listing labels
+//
+// Omitting limit returns every matching label. Callers that need the whole set
+// (the release filter, the admin list, the ph CLI) depend on that.
 type ListLabelsRequest struct {
 	Status   string `query:"status" required:"false" enum:"active,inactive,defunct" doc:"Filter by status (active, inactive, defunct)" example:"active"`
 	City     string `query:"city" required:"false" doc:"Filter by city" example:"Phoenix"`
 	State    string `query:"state" required:"false" doc:"Filter by state" example:"AZ"`
 	Tags     string `query:"tags" required:"false" doc:"Comma-separated tag slugs. Multi-tag filter (PSY-309): AND by default; set tag_match=any for OR." example:"indie,punk"`
 	TagMatch string `query:"tag_match" required:"false" doc:"Tag matching mode: 'all' (default, AND) or 'any' (OR)" example:"all" enum:"all,any"`
+	Limit    int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size (max 100). Omit to get every label from offset on, the whole list when offset is also omitted." example:"50"`
+	Offset   int    `query:"offset" required:"false" minimum:"0" doc:"Number of labels to skip" example:"0"`
 }
 
 // ListLabelsResponse represents the response for listing labels
 type ListLabelsResponse struct {
 	Body struct {
-		Labels []*contracts.LabelListResponse `json:"labels" doc:"List of labels"`
-		Count  int                            `json:"count" doc:"Number of labels"`
+		Labels []*contracts.LabelListResponse `json:"labels" doc:"List of labels, by name"`
+		Count  int                            `json:"count" doc:"Number of labels in this response"`
+		Total  int64                          `json:"total" doc:"Number of labels matching the filters, across every page"`
 	}
 }
 
@@ -100,7 +106,7 @@ func (h *LabelHandler) ListLabelsHandler(ctx context.Context, req *ListLabelsReq
 		filters["tag_filter"] = tf
 	}
 
-	labels, err := h.labelService.ListLabels(filters)
+	labels, total, err := h.labelService.ListLabels(filters, req.Limit, req.Offset)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("Failed to fetch labels", err)
 	}
@@ -108,6 +114,7 @@ func (h *LabelHandler) ListLabelsHandler(ctx context.Context, req *ListLabelsReq
 	resp := &ListLabelsResponse{}
 	resp.Body.Labels = labels
 	resp.Body.Count = len(labels)
+	resp.Body.Total = total
 
 	return resp, nil
 }

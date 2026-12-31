@@ -28,13 +28,16 @@ interface UseLabelsOptions {
   tags?: string[]
   /** Set to 'any' to switch the tag filter to OR semantics. */
   tagMatch?: 'all' | 'any'
+  /** Rows per page, at most 100. Omit for every label. */
+  limit?: number
+  offset?: number
 }
 
 /**
- * Hook to fetch list of labels with optional filtering
+ * Hook to fetch the labels, all of them or one page, with optional filtering
  */
 export function useLabels(options: UseLabelsOptions = {}) {
-  const { status, city, state, tags, tagMatch } = options
+  const { status, city, state, tags, tagMatch, limit, offset } = options
 
   const params = new URLSearchParams()
   if (status) params.set('status', status)
@@ -44,6 +47,8 @@ export function useLabels(options: UseLabelsOptions = {}) {
     params.set('tags', tags.join(','))
     if (tagMatch === 'any') params.set('tag_match', 'any')
   }
+  if (limit) params.set('limit', String(limit))
+  if (offset) params.set('offset', String(offset))
 
   const queryString = params.toString()
   const endpoint = queryString
@@ -52,8 +57,8 @@ export function useLabels(options: UseLabelsOptions = {}) {
 
   return useQuery({
     queryKey: labelQueryKeys.list(
-      status || city || state || (tags && tags.length > 0)
-        ? { status, city, state, tags, tagMatch }
+      queryString
+        ? { status, city, state, tags, tagMatch, limit, offset }
         : undefined
     ),
     queryFn: async (): Promise<LabelsListResponse> => {

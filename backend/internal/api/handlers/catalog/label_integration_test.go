@@ -60,18 +60,6 @@ func (s *LabelHandlerIntegrationSuite) createReleaseForLabel(title string) *cata
 
 // --- ListLabelsHandler ---
 
-func (s *LabelHandlerIntegrationSuite) TestListLabels_Success() {
-	s.createLabelViaService("Label A")
-	s.createLabelViaService("Label B")
-	s.createLabelViaService("Label C")
-
-	req := &ListLabelsRequest{}
-	resp, err := s.handler.ListLabelsHandler(s.deps.Ctx, req)
-	s.NoError(err)
-	s.NotNil(resp)
-	s.GreaterOrEqual(resp.Body.Count, 3)
-}
-
 func (s *LabelHandlerIntegrationSuite) TestListLabels_Empty() {
 	req := &ListLabelsRequest{}
 	resp, err := s.handler.ListLabelsHandler(s.deps.Ctx, req)
@@ -92,6 +80,25 @@ func (s *LabelHandlerIntegrationSuite) TestListLabels_FilterByStatus() {
 	s.NotNil(resp)
 	s.Equal(1, resp.Body.Count)
 	s.Equal("Defunct Label", resp.Body.Labels[0].Name)
+}
+
+// No limit is the whole list, which the ph CLI and the filter menus read.
+func (s *LabelHandlerIntegrationSuite) TestListLabels_LimitIsOptional() {
+	for _, name := range []string{"Label A", "Label B", "Label C"} {
+		s.createLabelViaService(name)
+	}
+
+	whole, err := s.handler.ListLabelsHandler(s.deps.Ctx, &ListLabelsRequest{})
+	s.Require().NoError(err)
+	s.Equal(3, whole.Body.Count)
+	s.EqualValues(3, whole.Body.Total)
+
+	page, err := s.handler.ListLabelsHandler(s.deps.Ctx, &ListLabelsRequest{Limit: 2, Offset: 2})
+	s.Require().NoError(err)
+	s.Require().Len(page.Body.Labels, 1)
+	s.Equal("Label C", page.Body.Labels[0].Name)
+	s.Equal(1, page.Body.Count)
+	s.EqualValues(3, page.Body.Total)
 }
 
 // --- GetLabelHandler ---

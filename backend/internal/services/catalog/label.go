@@ -119,7 +119,6 @@ func (s *LabelService) GetLabelBySlug(slug string) (*contracts.LabelDetailRespon
 	return s.buildDetailResponse(&label)
 }
 
-// ListLabels retrieves labels with optional filtering
 // buildLabelListResponse maps a label model to the list/search response shape.
 // Shared by ListLabels and SearchLabels so the widened dedup field set
 // (PSY-1179: the full social set + founded_year) stays in sync across both
@@ -153,9 +152,11 @@ func buildLabelListResponse(label *catalogm.Label, artistCount, releaseCount int
 	}
 }
 
-func (s *LabelService) ListLabels(filters map[string]interface{}) ([]*contracts.LabelListResponse, error) {
+// ListLabels returns the labels matching filters in name order, and how many
+// match across every page. A limit of zero returns every row from offset on.
+func (s *LabelService) ListLabels(filters map[string]interface{}, limit, offset int) ([]*contracts.LabelListResponse, int64, error) {
 	if s.db == nil {
-		return nil, fmt.Errorf("database not initialized")
+		return nil, 0, fmt.Errorf("database not initialized")
 	}
 
 	query := s.db.Model(&catalogm.Label{})
@@ -174,13 +175,24 @@ func (s *LabelService) ListLabels(filters map[string]interface{}) ([]*contracts.
 		query = ApplyTagFilter(query, s.db, catalogm.TagEntityLabel, "labels.id", tf)
 	}
 
-	// Order by name ASC
-	query = query.Order("name ASC")
+	var total int64
+	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("failed to count labels: %w", err)
+	}
+
+	// Names are not unique: the id makes the order total, so pages never
+	// overlap or skip a row.
+	query = query.Order("name ASC, id ASC")
+	if limit > 0 {
+		query = query.Limit(limit)
+	}
+	if offset > 0 {
+		query = query.Offset(offset)
+	}
 
 	var labels []catalogm.Label
-	err := query.Find(&labels).Error
-	if err != nil {
-		return nil, fmt.Errorf("failed to list labels: %w", err)
+	if err := query.Find(&labels).Error; err != nil {
+		return nil, 0, fmt.Errorf("failed to list labels: %w", err)
 	}
 
 	// Batch-load artist counts and release counts
@@ -227,7 +239,7 @@ func (s *LabelService) ListLabels(filters map[string]interface{}) ([]*contracts.
 		responses[i] = buildLabelListResponse(&labels[i], artistCounts[labels[i].ID], releaseCounts[labels[i].ID])
 	}
 
-	return responses, nil
+	return responses, total, nil
 }
 
 // SearchLabels searches for labels by name using ILIKE matching

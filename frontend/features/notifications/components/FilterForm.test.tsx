@@ -36,6 +36,14 @@ vi.mock('@/features/venues/hooks/useVenueSearch', () => ({
   }),
 }))
 
+const mockUseLabelSearch = vi.fn((_options: { query: string }) => ({
+  data: { labels: [{ id: 7, name: 'Sub Pop' }] },
+  isLoading: false,
+}))
+vi.mock('@/features/labels/hooks/useLabelSearch', () => ({
+  useLabelSearch: (options: { query: string }) => mockUseLabelSearch(options),
+}))
+
 vi.mock('@/features/tags/hooks', () => ({
   useSearchTags: () => ({
     data: { tags: [] as unknown[] },
@@ -47,7 +55,7 @@ const mockApiRequest = vi.fn()
 vi.mock('@/lib/api', () => ({
   apiRequest: (...args: unknown[]) => mockApiRequest(...args),
   API_ENDPOINTS: {
-    LABELS: { LIST: '/labels', GET: (id: number) => `/labels/${id}` },
+    LABELS: { GET: (id: number) => `/labels/${id}` },
     ARTISTS: { GET: (id: number) => `/artists/${id}` },
     VENUES: { GET: (id: number) => `/venues/${id}` },
     TAGS: { GET: (id: number) => `/tags/${id}` },
@@ -157,6 +165,18 @@ describe('FilterForm', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
 
     expect(mockOnOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('searches labels by what was typed', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(
+      <FilterForm open={true} onOpenChange={mockOnOpenChange} />
+    )
+
+    await user.type(screen.getByPlaceholderText('Search labels...'), 'sub')
+
+    expect(mockUseLabelSearch).toHaveBeenLastCalledWith({ query: 'sub' })
+    expect(screen.getByRole('button', { name: 'Sub Pop' })).toBeInTheDocument()
   })
 
   // ── Edit mode ──
