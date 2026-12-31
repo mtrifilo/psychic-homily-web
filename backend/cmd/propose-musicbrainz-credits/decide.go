@@ -178,7 +178,7 @@ func (d *decider) decideAlbum(album *ourAlbum) {
 			others := slices.DeleteFunc(slices.Concat(holders, namesakes), func(a *ourArtist) bool {
 				return slices.ContainsFunc(album.credited, func(now ourCredit) bool { return now.artist == a })
 			})
-			if len(others) == 0 || len(d.unsafe(album.credited[has].artist)) == 0 {
+			if len(others) == 0 || len(d.unsafe(album.credited[has].artist)) == 0 && d.otherWithName(album.credited[has].artist, c) == "" {
 				r.Counts.AlreadyCredited++
 				if roles := album.credited[has].roles; reading.Roles != nil && !slices.Contains(roles, string(role.Role)) {
 					r.Counts.RolesDiffer[strings.Join(roles, "+")+", "+string(role.Role)]++
@@ -197,8 +197,8 @@ func (d *decider) decideAlbum(album *ourAlbum) {
 				missing.Namesakes = append(missing.Namesakes, credits.Namesake{ArtistID: other.ArtistID, Name: other.Name})
 			}
 			held := d.holdArtist(a, c, album)
-			if len(namesakes) > 0 && !isNamed(a, c) {
-				held[credits.OtherHasName] = "the credited name is that of " + describe(namesakes, a)
+			if why := d.otherWithName(a, c); why != "" {
+				held[credits.OtherHasName] = why
 			}
 			for _, reason := range credits.Reasons {
 				why, ok := held[reason]
@@ -242,6 +242,16 @@ func (d *decider) named(c mbdump.CreditedArtist) []*ourArtist {
 	return found
 }
 
+// otherWithName says who of ours has the credited name when a, who has the id,
+// does not: the id may be on the wrong one of them. Else it is empty.
+func (d *decider) otherWithName(a *ourArtist, c mbdump.CreditedArtist) string {
+	others := d.named(c)
+	if len(others) == 0 || isNamed(a, c) {
+		return ""
+	}
+	return fmt.Sprintf("artist %d, %s, does not have the credited name, and %s does", a.ArtistID, a.Name, describe(others, a))
+}
+
 // creditedNow describes the artists the album has, notes the joint entries among
 // them, and says what about them or the album holds back everything else on it.
 func (d *decider) creditedNow(album *ourAlbum, their *mbdump.AlbumCredit) ([]credits.CreditedNow, holding) {
@@ -250,10 +260,16 @@ func (d *decider) creditedNow(album *ourAlbum, their *mbdump.AlbumCredit) ([]cre
 	var unsafe, unconfirmed []string
 	for _, c := range album.credited {
 		id := d.current(c.artist.MBID)
-		inCredit := id != "" && slices.ContainsFunc(their.Credits, func(t mbdump.CreditedArtist) bool { return t.MBID == id })
+		at := slices.IndexFunc(their.Credits, func(t mbdump.CreditedArtist) bool { return t.MBID == id })
+		inCredit := id != "" && at >= 0
 		now = append(now, credits.CreditedNow{ArtistID: c.artist.ArtistID, Name: c.artist.Name, Roles: c.roles, InCredit: inCredit})
-		// One with an id of its own that MusicBrainz knows is an act, not a joint entry.
-		switch joint := d.theirs.Artists[c.artist.MBID] == "" && isJointEntry(c.artist, their); {
+		if inCredit {
+			if why := d.otherWithName(c.artist, their.Credits[at]); why != "" {
+				unsafe = append(unsafe, why)
+			}
+		}
+		// One with an id is an act, not a joint entry.
+		switch joint := c.artist.MBID == "" && isJointEntry(c.artist, their); {
 		case joint:
 			d.joint[c.artist] = append(d.joint[c.artist], album.Album)
 			byJointEntry = true

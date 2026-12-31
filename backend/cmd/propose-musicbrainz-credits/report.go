@@ -31,7 +31,7 @@ var rules = []string{
 	"A joint entry of ours, such as one named \"A & B\", is left as it is. The real artists are proposed beside it.",
 	"our_artist_has_no_id: the name alone does not show that it is the same act. Nothing is said about artists that we have under another name, or with the name and the id of another act.",
 	"namesakes are our other artists with the name and no id to trust. One can be a second entry for the act, to be joined first.",
-	"another_artist_has_the_name: the artist with the MusicBrainz id does not have the credited name and another of ours does, so the id may be on the wrong one.",
+	"another_artist_has_the_name: the artist with the MusicBrainz id does not have the credited name, and another of ours with no id to trust does, so the id may be on the wrong one. One with the id of another act is not reported.",
 	"album_artists_not_confirmed: every artist that the album has here must be in MusicBrainz's credit by id, or be a joint entry. Else the album may be another act's, or the artist a second entry for the missing one.",
 }
 

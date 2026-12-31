@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,6 +30,7 @@ const (
 
 	jointAlbumID = "70000000-0000-4000-8000-000000000001"
 	guestAlbumID = "70000000-0000-4000-8000-000000000002"
+	againAlbumID = "70000000-0000-4000-8000-000000000003"
 	goneAlbumID  = "70000000-0000-4000-8000-0000000000ff"
 )
 
@@ -88,15 +90,17 @@ func (s *RunSuite) TestRun() {
 		Artists: map[int]string{1: sunID, 2: moonID, 3: starID},
 		Names:   map[int]string{1: "Sun", 2: "Moon", 3: "Star"},
 		Merged:  map[string]int{moonOldID: 2},
-		Albums:  map[int]string{1: jointAlbumID, 2: guestAlbumID},
+		Albums:  map[int]string{1: jointAlbumID, 2: guestAlbumID, 3: againAlbumID},
 		AlbumCredits: map[int]mbdumptest.AlbumCredit{
 			1: {Title: "Joint", Names: []mbdumptest.CreditName{{Artist: 1, As: "Sun", JoinPhrase: " & "}, {Artist: 2, As: "Moon"}}},
 			2: {Title: "Guest", Names: []mbdumptest.CreditName{{Artist: 2, As: "Moon", JoinPhrase: " feat. "}, {Artist: 3, As: "Star"}}},
+			3: {Title: "Again", Names: []mbdumptest.CreditName{{Artist: 1, As: "Sun", JoinPhrase: " & "}, {Artist: 2, As: "Moon"}}},
 		},
 	})
 	sun, moon, star := s.artist("Sun", "6000000A-0000-4000-8000-000000000001"), s.artist("Moon", moonOldID), s.artist("Star", starID)
 	joint := s.release("Joint", jointAlbumID, sun)
 	guest := s.release("Guest", guestAlbumID, moon)
+	excludedAlbum := s.release("Again", againAlbumID, sun)
 	gone := s.release("Gone", goneAlbumID, sun)
 	s.release("Without an id", "", sun)
 	for days, artist := range map[int]uint{20: star, -3: moon} {
@@ -107,10 +111,13 @@ func (s *RunSuite) TestRun() {
 	exclude := filepath.Join(s.T().TempDir(), "exclude.json")
 	s.Require().NoError(os.WriteFile(exclude, []byte(`[{"artist_id": 999999, "field": "*", "reason": "joined"}]`), 0o600))
 
+	excludeReleases := filepath.Join(s.T().TempDir(), "releases.json")
+	s.Require().NoError(os.WriteFile(excludeReleases, fmt.Appendf(nil, `[{"release_id": %d, "reason": "wrong match"}]`, excludedAlbum), 0o600))
+
 	const state = `SELECT md5(string_agg(t::text, '|' ORDER BY t::text)) FROM (SELECT ar::text AS t FROM artist_releases ar UNION ALL SELECT r::text FROM releases r UNION ALL SELECT a::text FROM artists a) all_rows`
 	var before, after string
 	s.Require().NoError(s.db.Raw(state).Scan(&before).Error)
-	opts := options{dumpDir: dump, outPath: filepath.Join(s.T().TempDir(), "report.json"), excludePaths: []string{exclude}}
+	opts := options{dumpDir: dump, outPath: filepath.Join(s.T().TempDir(), "report.json"), excludePaths: []string{exclude}, excludeReleasePaths: []string{excludeReleases}}
 	var printed bytes.Buffer
 	s.Require().NoError(run(context.Background(), s.readOnly, "test", opts, &printed))
 	s.Require().NoError(s.db.Raw(state).Scan(&after).Error)
@@ -132,8 +139,9 @@ func (s *RunSuite) TestRun() {
 	s.Equal(credits.Album{ReleaseID: joint, Title: "Joint", Slug: "Joint-slug", Type: "lp", ReleaseGroupID: jointAlbumID}, second.Album)
 	s.Equal([]credits.CreditedNow{{ArtistID: sun, Name: "Sun", Roles: []string{"main"}, InCredit: true}}, second.CreditedNow)
 	s.Equal([]string{moonOldID, moonID}, []string{second.Artist.MBID, second.MusicBrainz.ArtistID}, "the stored id and the current one")
-	s.Empty(r.Held)
-	s.Equal(3, r.Counts.Albums, "an album without a release group id is not looked at")
+	s.Require().Len(r.Held, 1)
+	s.Equal([]any{moon, excludedAlbum, []credits.Reason{credits.AlbumExcluded}}, []any{r.Held[0].Artist.ArtistID, r.Held[0].Album.ReleaseID, r.Held[0].Reasons})
+	s.Equal(4, r.Counts.Albums, "an album without a release group id is not looked at")
 	s.Require().Len(r.NotInDownload, 1)
 	s.Equal(gone, r.NotInDownload[0].ReleaseID)
 	s.Len(r.Sample.Credits, 2)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 
@@ -23,6 +24,9 @@ type Exclusion struct {
 	ArtistID uint   `json:"artist_id"`
 	Field    string `json:"field"`
 	Reason   string `json:"reason"`
+	// Name is optional. CheckNames compares it with ours, so that a wrong id does
+	// not exclude another artist unseen.
+	Name string `json:"name"`
 }
 
 // excludable are the values of Exclusion.Field.
@@ -39,6 +43,8 @@ type Exclusions struct {
 	// Artists gives the reasons by artist, each once, for the entries on a whole
 	// artist.
 	Artists map[uint][]string
+	// Names has the names that the entries give, by artist.
+	Names map[uint][]string
 	// FieldEntries counts the entries on one field, which say nothing about the id.
 	FieldEntries int
 }
@@ -47,19 +53,35 @@ type Exclusions struct {
 // unknown field is refused, since the artist somebody meant to exclude would be
 // trusted without a word.
 func ReadExclusions(paths []string) (Exclusions, error) {
-	out := Exclusions{Artists: map[uint][]string{}}
+	out := Exclusions{Artists: map[uint][]string{}, Names: map[uint][]string{}}
 	err := readLists(paths, func(e Exclusion) error {
-		switch {
-		case e.ArtistID == 0 || !slices.Contains(excludable, e.Field):
+		if e.ArtistID == 0 || !slices.Contains(excludable, e.Field) {
 			return fmt.Errorf("an exclusion needs an artist_id, and a field that is one of %q", excludable)
-		case e.Field != WholeArtist:
+		}
+		if e.Name != "" {
+			addOnce(out.Names, e.ArtistID, e.Name)
+		}
+		if e.Field == WholeArtist {
+			addOnce(out.Artists, e.ArtistID, e.Reason)
+		} else {
 			out.FieldEntries++
-		default:
-			addReason(out.Artists, e.ArtistID, e.Reason)
 		}
 		return nil
 	})
 	return out, err
+}
+
+// CheckNames refuses exclusions that name one of our artists otherwise than ours
+// does, which gives our names by id. An id that ours lacks is passed over.
+func (e Exclusions) CheckNames(ours map[uint]string) error {
+	for _, id := range slices.Sorted(maps.Keys(e.Names)) {
+		for _, name := range e.Names[id] {
+			if our, ok := ours[id]; ok && NameKey(our) != NameKey(name) {
+				return fmt.Errorf("an exclusion has artist %d as %q, and we have it as %q", id, Clean(name), Clean(our))
+			}
+		}
+	}
+	return nil
 }
 
 // ReleaseExclusion is one entry of a file of excluded releases, a JSON list too:
@@ -78,15 +100,15 @@ func ReadReleaseExclusions(paths []string) (map[uint][]string, error) {
 		if e.ReleaseID == 0 {
 			return errors.New("an exclusion needs a release_id")
 		}
-		addReason(out, e.ReleaseID, e.Reason)
+		addOnce(out, e.ReleaseID, e.Reason)
 		return nil
 	})
 	return out, err
 }
 
-func addReason(reasons map[uint][]string, id uint, reason string) {
-	if !slices.Contains(reasons[id], reason) {
-		reasons[id] = append(reasons[id], reason)
+func addOnce(to map[uint][]string, id uint, text string) {
+	if !slices.Contains(to[id], text) {
+		to[id] = append(to[id], text)
 	}
 }
 

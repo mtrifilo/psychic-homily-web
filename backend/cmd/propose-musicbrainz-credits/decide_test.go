@@ -115,7 +115,7 @@ func TestDecide_FollowsMergedIDs(t *testing.T) {
 	assert.Equal(t, 1, r.Counts.AlbumsWithOldID)
 
 	c.artist(3, "Moon!", "moon")
-	assert.Equal(t, []string{"2 on 10: main [id_on_several_artists]", "3 on 10: main [id_on_several_artists]"}, lines(c.decide().Held),
+	assert.Equal(t, []string{"2 on 10: main [id_on_several_artists]", "3 on 10: main [id_on_several_artists another_artist_has_the_name]"}, lines(c.decide().Held),
 		"an old id and the current one are one id")
 }
 
@@ -139,7 +139,7 @@ func TestDecide_HoldsBack(t *testing.T) {
 		"all else on an album of an artist with a shared id": {func(c *catalog, sun *ourArtist) {
 			c.artist(3, "Sun!", "sun")
 			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon")
-		}, []string{"2 on 10: main [album_credits_an_unsafe_artist]", "3 on 10: main [id_on_several_artists credited_under_the_same_name album_credits_an_unsafe_artist]"}},
+		}, []string{"2 on 10: main [album_credits_an_unsafe_artist]", "3 on 10: main [id_on_several_artists credited_under_the_same_name another_artist_has_the_name album_credits_an_unsafe_artist]"}},
 		"an album whose artist MusicBrainz does not credit": {func(c *catalog, sun *ourArtist) {
 			c.album(10, []*ourArtist{sun}, "Moon", " & ", "Star")
 		}, []string{"2 on 10: main [album_artists_not_confirmed]"}},
@@ -165,6 +165,15 @@ func TestDecide_HoldsBack(t *testing.T) {
 			c.artist(4, "Star", "")
 			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Star")
 		}, []string{"3 on 10: main [another_artist_has_the_name]"}},
+		"all on an album that credits one with another name than the credit": {func(c *catalog, _ *ourArtist) {
+			c.artist(4, "Star", "")
+			c.album(10, []*ourArtist{c.artist(3, "Star & Friends", "star")}, "Star", " & ", "Moon")
+		}, []string{"2 on 10: main [album_credits_an_unsafe_artist]", "4 on 10: main [our_artist_has_no_id album_credits_an_unsafe_artist]"}},
+		"an album whose joint name has an id that the download lacks": {func(c *catalog, _ *ourArtist) {
+			duo := c.artist(3, "Star & Moon", "new-duo")
+			delete(c.theirs.Artists, "new-duo")
+			c.album(10, []*ourArtist{duo}, "Star", " & ", "Moon")
+		}, []string{"2 on 10: main [album_artists_not_confirmed]"}},
 		"an album whose joint name is an act with an id": {func(c *catalog, _ *ourArtist) {
 			c.album(10, []*ourArtist{c.artist(3, "Star & Moon", "duo")}, "Star", " & ", "Moon")
 		}, []string{"2 on 10: main [album_artists_not_confirmed]"}},

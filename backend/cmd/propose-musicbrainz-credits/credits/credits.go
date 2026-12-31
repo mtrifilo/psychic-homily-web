@@ -26,11 +26,11 @@ const (
 	SameName Reason = "credited_under_the_same_name"
 	// AlbumExcluded: a file of excluded releases names the album.
 	AlbumExcluded Reason = "album_excluded"
-	// AlbumUnsafe: an artist credited on the album now is SharedID or Excluded, so
-	// the album itself may be the wrong act's.
+	// AlbumUnsafe: an artist credited on the album now is SharedID, Excluded or
+	// OtherHasName, so the album itself may be the wrong act's.
 	AlbumUnsafe Reason = "album_credits_an_unsafe_artist"
-	// OtherHasName: another artist of ours has the credited name, and the one with
-	// the id does not, so the id may be on the wrong one.
+	// OtherHasName: another artist of ours, with no id to trust, has the credited
+	// name, and the one with the id does not, so the id may be on the wrong one.
 	OtherHasName Reason = "another_artist_has_the_name"
 	// AlbumUnconfirmed: the album has no artist, or one that MusicBrainz credits
 	// neither by id nor as a part of a joint entry. The album may be the wrong
@@ -179,8 +179,9 @@ type Counts struct {
 	// AlbumsOfJointEntry counts those that one of JointEntries holds.
 	AlbumsOfJointEntry int `json:"albums_of_a_joint_entry"`
 	ArtistIDsUnknown   int `json:"our_artist_ids_not_in_download"`
-	// AlreadyCredited counts credits of MusicBrainz that the album has, by an artist
-	// whose id is safe or when no other artist of ours could be meant.
+	// AlreadyCredited counts credits of MusicBrainz that the album has: by an artist
+	// with the id or the name and nothing known against it, or by one with something
+	// against it when no other artist of ours could be meant.
 	AlreadyCredited int `json:"already_credited"`
 	// NotOurs counts credits of MusicBrainz for artists we do not have, by id or,
 	// where our artist has no id to trust, by name.

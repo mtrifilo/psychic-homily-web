@@ -34,7 +34,7 @@
 // over. A credit the album has keeps its role.
 //
 // --exclude names a JSON list of {"artist_id": 12, "field": "*", "reason": "..."},
-// the format mbtool.Exclusion describes. An entry on another field than "*" is
+// the format mbtool.Exclusion describes. A "name" in it must be ours. An entry on another field than "*" is
 // about that field and holds back nothing here. --exclude-releases names a list of
 // {"release_id": 34, "reason": "..."}, and holds back every credit on them.
 //
@@ -151,6 +151,13 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 
 	artists, albums, err := loadOurs(database.WithContext(ctx))
 	if err != nil {
+		return err
+	}
+	names := map[uint]string{}
+	for _, a := range artists {
+		names[a.ArtistID] = a.Name
+	}
+	if err := excluded.CheckNames(names); err != nil {
 		return err
 	}
 	if len(albums) == 0 {

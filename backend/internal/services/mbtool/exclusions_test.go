@@ -38,7 +38,10 @@ func TestReadExclusions(t *testing.T) {
 
 	got, err := ReadExclusions([]string{first, second})
 	require.NoError(t, err)
-	assert.Equal(t, Exclusions{Artists: map[uint][]string{1: {"wrong act", "unclear"}, 3: {""}}, FieldEntries: 2}, got)
+	assert.Equal(t, Exclusions{Artists: map[uint][]string{1: {"wrong act", "unclear"}, 3: {""}}, Names: map[uint][]string{1: {"One"}}, FieldEntries: 2}, got)
+	assert.NoError(t, got.CheckNames(map[uint]string{1: "ONE", 2: "Two"}))
+	assert.NoError(t, got.CheckNames(nil), "an artist we do not have")
+	assert.ErrorContains(t, got.CheckNames(map[uint]string{1: "Won"}), `artist 1 as "One", and we have it as "Won"`)
 
 	none, err := ReadExclusions(nil)
 	require.NoError(t, err)
