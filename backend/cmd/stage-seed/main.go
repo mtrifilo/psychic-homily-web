@@ -4,7 +4,8 @@
 //
 // It writes only rows owned by the two stage test accounts and catalogue rows
 // it creates and marks itself (data_source "stage_seed"): a test venue (and
-// annex) and test artists named "PSY Stage Test ...", and their shows. A
+// annex) and test artists named "PSY Stage Test ...", and their shows with the
+// text-only names they bill. A
 // scenario may store its shows untitled, as real listings are, so a show is
 // found by its marker or its bill, never by its title. clean removes exactly
 // those rows, and refuses if any row it did not create points at them. It
@@ -18,13 +19,14 @@
 //
 // Every run is a dry run that prints what it would change unless --confirm is
 // given. Each scenario ends with one "result ..." line of key=value pairs
-// (venue id and slug, day, show ids) for a driver to read. Run from backend/,
-// where the Railway CLI is linked:
+// (venue id and slug, day, show ids or slugs) for a driver to read. Run from
+// backend/, where the Railway CLI is linked:
 //
 //	go run ./cmd/stage-seed venue-alert                 # dry run
 //	go run ./cmd/stage-seed venue-alert --confirm
 //	go run ./cmd/stage-seed venue-alert --cancelled --moved --past --confirm
 //	go run ./cmd/stage-seed saved-shows --confirm
+//	go run ./cmd/stage-seed party-nights --confirm
 //	go run ./cmd/stage-seed clean --instance b --confirm
 //	go run ./cmd/stage-seed clean --all --confirm
 package main

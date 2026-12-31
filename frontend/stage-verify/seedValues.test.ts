@@ -10,6 +10,13 @@ describe('parseSeedResult', () => {
     expect(r.values).toMatchObject({ instance: 'b', venue_slug: 'psy-stage-test-venue-b-tucson-az', day: '2026-12-12', listed: '1,2,3' })
   })
 
+  it('reads the four show slugs of a party-nights line', () => {
+    const slugs = 'disco_slug=t-disco dj_night_slug=t-dj-night concert_slug=t-concert mixed_slug=t-mixed'
+    const line = `result scenario=party-nights instance=a dry_run=false venue_id=1 venue_slug=s ${slugs}`
+    expect(parseSeedResult(line).values).toMatchObject({ disco_slug: 't-disco', dj_night_slug: 't-dj-night', concert_slug: 't-concert', mixed_slug: 't-mixed' })
+    expect(() => parseSeedResult(line.replace(' mixed_slug=t-mixed', ''))).toThrow(/no mixed_slug/)
+  })
+
   it.each([
     ['a dry run', ALERT.replace('dry_run=false', 'dry_run=true')],
     ['another line', 'venue-alert: venue 170'],

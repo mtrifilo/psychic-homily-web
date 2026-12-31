@@ -9,6 +9,7 @@ import (
 	"github.com/lib/pq"
 	"gorm.io/gorm"
 
+	catalogm "psychic-homily-backend/internal/models/catalog"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/catalog"
 )
@@ -128,9 +129,9 @@ func userRefs(doomed rowSet) []userRef {
 //   - the id arrays on notification_filters, which carry no key at all.
 //
 // A referencing row counts as the tool's own only in the tables the tool
-// writes: show_venues, show_artists, show_dedup_keys and
-// venue_show_alert_batch between tool rows, and the test accounts' rows in
-// userRefs. Anything else, including a test account's row in any other
+// writes: show_venues, show_artists, show_text_acts, show_dedup_keys and
+// venue_show_alert_batch between tool rows, a link derived from a bill two test
+// artists share, and the test accounts' rows in userRefs. Anything else, including a test account's row in any other
 // table, is foreign, so a cleanup refuses rather than guess.
 func foreignRefs(tx *gorm.DB, doomed, owned rowSet, testUsers []int64) ([]foreignRef, error) {
 	var refs []foreignRef
@@ -320,6 +321,10 @@ func ownedChildPredicate(child string, owned rowSet) clause {
 		return clause{"c.show_id = ANY(?) AND c.venue_id = ANY(?)", []any{s, v}}
 	case "show_artists":
 		return clause{"c.show_id = ANY(?) AND c.artist_id = ANY(?) AND (c.venue_id IS NULL OR c.venue_id = ANY(?))", []any{s, a, v}}
+	case "show_text_acts":
+		return clause{"c.show_id = ANY(?) AND " + ownedTextActSQL("c"), []any{s}}
+	case "artist_relationships":
+		return ownedArtistLink("c", owned.artists)
 	case "show_dedup_keys":
 		return clause{"c.show_id = ANY(?) AND c.artist_id = ANY(?) AND c.venue_id = ANY(?)", []any{s, a, v}}
 	case "venue_show_alert_batch":
@@ -330,6 +335,29 @@ func ownedChildPredicate(child string, owned rowSet) clause {
 		return clause{"c.venue_id = ANY(?)", []any{v}}
 	}
 	return clause{"FALSE", nil}
+}
+
+// ownedTextActSQL is the condition under which a text-only name on a tool show
+// is the tool's own. A name anyone else added to that show is theirs.
+func ownedTextActSQL(alias string) string {
+	return "starts_with(" + alias + ".act_name, '" + textActPrefix + "')"
+}
+
+// ownedArtistLink is the condition under which an artist_relationships row is
+// only a fact about the tool's own bills: the nightly derivation computed it
+// from the shows two test artists share, no other source asserts it and nobody
+// voted on it. The votes and assertions hang off the link, not off a catalogue
+// row, so foreignKeysInto does not see them and this is where they are checked.
+func ownedArtistLink(alias string, artists []int64) clause {
+	source, _ := catalogm.ComputedRelationshipSource(catalogm.RelationshipTypeSharedBills)
+	const sameLink = `x.source_artist_id = %[1]s.source_artist_id
+		AND x.target_artist_id = %[1]s.target_artist_id AND x.relationship_type = %[1]s.relationship_type`
+	// #nosec G201 -- alias is a literal at every call; values are bound.
+	return clause{fmt.Sprintf(`%[1]s.relationship_type = ? AND %[1]s.auto_derived
+		AND %[1]s.source_artist_id = ANY(?) AND %[1]s.target_artist_id = ANY(?)
+		AND NOT EXISTS (SELECT 1 FROM artist_relationship_assertions x WHERE `+sameLink+` AND x.source <> ?)
+		AND NOT EXISTS (SELECT 1 FROM artist_relationship_votes x WHERE `+sameLink+`)`, alias),
+		[]any{catalogm.RelationshipTypeSharedBills, idArray(artists), idArray(artists), source}}
 }
 
 // idArray binds ids as a Postgres array that is never NULL. A nil slice would

@@ -14,6 +14,7 @@ import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/utils"
 )
 
 // seedLockKey serializes every run of this tool against one database, so two
@@ -333,8 +334,43 @@ type showSpec struct {
 	// untitled stores the show with an empty title, the way an ingested
 	// listing is stored: nearly every real show is known only by its bill.
 	untitled bool
-	venue    int64
-	artist   int64
+	// partyNight marks a night known by its name. The product counts the mark
+	// only while artists is empty.
+	partyNight bool
+	// nightKind is the kind of night in a source's words, "" when unstated.
+	nightKind string
+	venue     int64
+	// artists is the bill in order; the first one headlines.
+	artists []int64
+	// textActs are the names on the bill with no artist row.
+	textActs []textActSpec
+}
+
+// textActSpec is one text-only name. position is its place on the whole bill,
+// artists included.
+type textActSpec struct {
+	name, kind string
+	position   int
+}
+
+// flags prints the spec's flags for a plan line.
+func (spec showSpec) flags() string {
+	text := fmt.Sprintf("cancelled=%t", spec.cancelled)
+	if spec.partyNight {
+		text += ", party night"
+	}
+	if spec.nightKind != "" {
+		text += fmt.Sprintf(", kind=%q", spec.nightKind)
+	}
+	return text
+}
+
+// sameText reports whether a nullable column holds want, "" meaning NULL.
+func sameText(have *string, want string) bool {
+	if have == nil {
+		return want == ""
+	}
+	return want != "" && *have == want
 }
 
 type toolShow struct {
@@ -344,6 +380,8 @@ type toolShow struct {
 	EventDate     time.Time
 	Status        string
 	IsCancelled   bool
+	IsPartyNight  bool
+	NightKind     *string
 	City          *string
 	State         *string
 	SubmittedBy   *int64
@@ -355,8 +393,8 @@ type toolShow struct {
 // Returns the show ids in the order of specs.
 func (s *seeder) ensureShows(scenario string, specs []showSpec) ([]int64, error) {
 	var existing []toolShow
-	if err := s.tx.Raw(`SELECT id, source_event_id, title, event_date, status, is_cancelled, city, state,
-			submitted_by, data_source
+	if err := s.tx.Raw(`SELECT id, source_event_id, title, event_date, status, is_cancelled, is_party_night, night_kind,
+			city, state, submitted_by, data_source
 		FROM shows WHERE source_venue = ? AND source_event_id LIKE ?
 		ORDER BY id`+s.forUpdate(),
 		toolShowSource, s.in.showKeyPattern(scenario)).Scan(&existing).Error; err != nil {
@@ -428,11 +466,14 @@ func (s *seeder) ensureShows(scenario string, specs []showSpec) ([]int64, error)
 			ids[i] = sh.ID
 			if sh.Title == nil || *sh.Title != title || !sh.EventDate.Equal(spec.eventDate) ||
 				sh.Status != string(catalogm.ShowStatusApproved) || sh.IsCancelled != spec.cancelled ||
+				sh.IsPartyNight != spec.partyNight || !sameText(sh.NightKind, spec.nightKind) ||
 				sh.City == nil || *sh.City != venueCity || sh.State == nil || *sh.State != venueState {
-				if err := s.exec(fmt.Sprintf("restore show %d %s title=%q (%s, cancelled=%t)", sh.ID, key, title, s.day(spec.eventDate), spec.cancelled),
-					`UPDATE shows SET title = ?, event_date = ?, status = ?, is_cancelled = ?, city = ?, state = ?, updated_at = NOW()
+				if err := s.exec(fmt.Sprintf("restore show %d %s title=%q (%s, %s)", sh.ID, key, title, s.day(spec.eventDate), spec.flags()),
+					`UPDATE shows SET title = ?, event_date = ?, status = ?, is_cancelled = ?, is_party_night = ?, night_kind = ?,
+						city = ?, state = ?, updated_at = NOW()
 					 WHERE id = ?`,
-					title, spec.eventDate, string(catalogm.ShowStatusApproved), spec.cancelled, venueCity, venueState, sh.ID); err != nil {
+					title, spec.eventDate, string(catalogm.ShowStatusApproved), spec.cancelled, spec.partyNight,
+					utils.NilIfEmpty(spec.nightKind), venueCity, venueState, sh.ID); err != nil {
 					return nil, err
 				}
 			}
@@ -442,12 +483,12 @@ func (s *seeder) ensureShows(scenario string, specs []showSpec) ([]int64, error)
 		if err := s.checkSlugFree("shows", "show", slug); err != nil {
 			return nil, err
 		}
-		id, err := s.insertID(fmt.Sprintf("create show %s title=%q on %s (cancelled=%t)", key, title, s.day(spec.eventDate), spec.cancelled),
-			`INSERT INTO shows (title, slug, event_date, city, state, status, is_cancelled, submitted_by,
-				data_source, source_venue, source_event_id, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW()) RETURNING id`,
+		id, err := s.insertID(fmt.Sprintf("create show %s title=%q on %s (%s)", key, title, s.day(spec.eventDate), spec.flags()),
+			`INSERT INTO shows (title, slug, event_date, city, state, status, is_cancelled, is_party_night, night_kind,
+				submitted_by, data_source, source_venue, source_event_id, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW()) RETURNING id`,
 			title, slug, spec.eventDate, venueCity, venueState, string(catalogm.ShowStatusApproved), spec.cancelled,
-			s.admin.ID, toolDataSource, toolShowSource, key)
+			spec.partyNight, utils.NilIfEmpty(spec.nightKind), s.admin.ID, toolDataSource, toolShowSource, key)
 		if err != nil {
 			return nil, err
 		}
@@ -459,8 +500,9 @@ func (s *seeder) ensureShows(scenario string, specs []showSpec) ([]int64, error)
 	return ids, nil
 }
 
-// checkLinksOwned refuses when any of shows is linked to a venue or artist
-// the tool did not create: unlinking it would remove someone else's row.
+// checkLinksOwned refuses when any of shows is linked to a venue or artist, or
+// bills a text-only name, that the tool did not create: restoring the show would
+// remove someone else's row.
 func (s *seeder) checkLinksOwned(owned rowSet, shows []int64) error {
 	if len(shows) == 0 {
 		return nil
@@ -475,8 +517,14 @@ func (s *seeder) checkLinksOwned(owned rowSet, shows []int64) error {
 	if err != nil {
 		return fmt.Errorf("check show artists: %w", err)
 	}
-	if n+m > 0 {
-		return fmt.Errorf("refusing: shows %v are linked to %d venues and %d artists this tool did not create", shows, n, m)
+	// #nosec G202 -- ownedTextActSQL is a literal condition.
+	k, err := count(s.tx, `SELECT count(*) FROM show_text_acts t WHERE t.show_id = ANY(?) AND NOT `+ownedTextActSQL("t"),
+		idArray(shows))
+	if err != nil {
+		return fmt.Errorf("check show text acts: %w", err)
+	}
+	if n+m+k > 0 {
+		return fmt.Errorf("refusing: shows %v are linked to %d venues and %d artists and bill %d text-only names this tool did not create", shows, n, m, k)
 	}
 	return nil
 }
@@ -490,11 +538,44 @@ type billRow struct {
 	VenueID   *int64
 }
 
+// onBill reports whether bill, in position order, is exactly the spec's artists,
+// stamped as ensureShowLinks writes them.
+func (spec showSpec) onBill(bill []billRow) bool {
+	return slices.EqualFunc(bill, spec.billRows(), func(have, want billRow) bool {
+		return have.ArtistID == want.ArtistID && have.Position == want.Position &&
+			have.SetType != nil && *have.SetType == *want.SetType &&
+			have.EventDate != nil && have.EventDate.Equal(*want.EventDate) &&
+			have.VenueID != nil && *have.VenueID == *want.VenueID
+	})
+}
+
+// billRows is the spec's bill as rows of show_artists: the first artist
+// headlines and the rest take the role the product gives an act whose slot
+// nobody stated.
+func (spec showSpec) billRows() []billRow {
+	rows := make([]billRow, len(spec.artists))
+	for i, artist := range spec.artists {
+		role := contracts.SetTypeDefault
+		if i == 0 {
+			role = contracts.SetTypeHeadliner
+		}
+		rows[i] = billRow{ArtistID: artist, Position: i, SetType: &role, EventDate: &spec.eventDate, VenueID: &spec.venue}
+	}
+	return rows
+}
+
+type textActRow struct {
+	ShowID   int64
+	ActName  string
+	ActKind  *string
+	Position int
+}
+
 // ensureShowLinks makes each show play exactly its spec's venue with exactly
-// its spec's artist as the only act, with the denormalized date and venue the
-// product's own create path stamps on the bill. A show created in this run
+// its spec's bill, text-only names included, with the denormalized date and
+// venue the product's own create path stamps on the artists. A show created in this run
 // has no links yet, so its are inserted without reading; the kept shows'
-// links are read in two queries for the whole set. redated shows were
+// links are read in three queries for the whole set. redated shows were
 // unbilled earlier in the run, which a dry run did not actually do.
 func (s *seeder) ensureShowLinks(ids []int64, created []bool, redated []int64, specs []showSpec) error {
 	var kept []int64
@@ -505,6 +586,7 @@ func (s *seeder) ensureShowLinks(ids []int64, created []bool, redated []int64, s
 	}
 	venuesOf := map[int64][]int64{}
 	billOf := map[int64][]billRow{}
+	textActsOf := map[int64][]textActRow{}
 	if len(kept) > 0 {
 		var links []struct{ ShowID, VenueID int64 }
 		if err := s.tx.Raw(`SELECT show_id, venue_id FROM show_venues WHERE show_id = ANY(?) ORDER BY show_id, venue_id`,
@@ -516,7 +598,7 @@ func (s *seeder) ensureShowLinks(ids []int64, created []bool, redated []int64, s
 		}
 		var bills []billRow
 		if err := s.tx.Raw(`SELECT show_id, artist_id, position, set_type, event_date, venue_id
-			FROM show_artists WHERE show_id = ANY(?)`, idArray(kept)).Scan(&bills).Error; err != nil {
+			FROM show_artists WHERE show_id = ANY(?) ORDER BY show_id, position, artist_id`, idArray(kept)).Scan(&bills).Error; err != nil {
 			return fmt.Errorf("read show bills: %w", err)
 		}
 		for _, b := range bills {
@@ -524,15 +606,28 @@ func (s *seeder) ensureShowLinks(ids []int64, created []bool, redated []int64, s
 				billOf[b.ShowID] = append(billOf[b.ShowID], b)
 			}
 		}
+		var acts []textActRow
+		if err := s.tx.Raw(`SELECT show_id, act_name, act_kind, position
+			FROM show_text_acts WHERE show_id = ANY(?) ORDER BY show_id, position, id`, idArray(kept)).Scan(&acts).Error; err != nil {
+			return fmt.Errorf("read show text acts: %w", err)
+		}
+		for _, a := range acts {
+			textActsOf[a.ShowID] = append(textActsOf[a.ShowID], a)
+		}
 	}
 
 	for i, spec := range specs {
 		id := ids[i]
 		if id == 0 {
 			// A dry run's new show; its venue or artist may be new too. The
-			// confirmed run makes the same two writes.
+			// confirmed run makes the same writes.
 			s.change(fmt.Sprintf("link the new show %q to venue %d", spec.key, spec.venue))
-			s.change(fmt.Sprintf("bill artist %d on the new show %q", spec.artist, spec.key))
+			for _, artist := range spec.artists {
+				s.change(fmt.Sprintf("bill artist %d on the new show %q", artist, spec.key))
+			}
+			for _, act := range spec.textActs {
+				s.change(fmt.Sprintf("bill the name %q on the new show %q", act.name, spec.key))
+			}
 			continue
 		}
 		venues := venuesOf[id]
@@ -550,22 +645,48 @@ func (s *seeder) ensureShowLinks(ids []int64, created []bool, redated []int64, s
 				}
 			}
 		}
-		bill := billOf[id]
-		if len(bill) == 1 && bill[0].ArtistID == spec.artist && bill[0].Position == 0 &&
-			bill[0].SetType != nil && *bill[0].SetType == contracts.SetTypeHeadliner &&
-			bill[0].EventDate != nil && bill[0].EventDate.Equal(spec.eventDate) &&
-			bill[0].VenueID != nil && *bill[0].VenueID == spec.venue {
-			continue
-		}
-		if len(bill) > 0 {
-			if err := s.exec(fmt.Sprintf("clear the bill of show %d", id),
-				`DELETE FROM show_artists WHERE show_id = ?`, id); err != nil {
-				return err
+		if bill := billOf[id]; !spec.onBill(bill) {
+			if len(bill) > 0 {
+				if err := s.exec(fmt.Sprintf("clear the bill of show %d", id),
+					`DELETE FROM show_artists WHERE show_id = ?`, id); err != nil {
+					return err
+				}
+			}
+			for _, b := range spec.billRows() {
+				if err := s.exec(fmt.Sprintf("bill artist %d on show %d", b.ArtistID, id),
+					`INSERT INTO show_artists (show_id, artist_id, position, set_type, event_date, venue_id)
+					 VALUES (?, ?, ?, ?, ?, ?)`, id, b.ArtistID, b.Position, *b.SetType, *b.EventDate, *b.VenueID); err != nil {
+					return err
+				}
 			}
 		}
-		if err := s.exec(fmt.Sprintf("bill artist %d on show %d", spec.artist, id),
-			`INSERT INTO show_artists (show_id, artist_id, position, set_type, event_date, venue_id)
-			 VALUES (?, ?, 0, ?, ?, ?)`, id, spec.artist, contracts.SetTypeHeadliner, spec.eventDate, spec.venue); err != nil {
+		if err := s.ensureTextActs(id, textActsOf[id], spec.textActs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ensureTextActs makes the text-only names on a show's bill exactly specs, given
+// in bill order. have is what the show holds, in the same order, and
+// checkLinksOwned has shown every one of those names to be the tool's.
+func (s *seeder) ensureTextActs(show int64, have []textActRow, specs []textActSpec) error {
+	if slices.EqualFunc(have, specs, func(a textActRow, want textActSpec) bool {
+		return a.ActName == want.name && sameText(a.ActKind, want.kind) && a.Position == want.position
+	}) {
+		return nil
+	}
+	if len(have) > 0 {
+		// #nosec G202 -- ownedTextActSQL is a literal condition.
+		if err := s.exec(fmt.Sprintf("clear the text-only names of show %d", show),
+			`DELETE FROM show_text_acts t WHERE t.show_id = ? AND `+ownedTextActSQL("t"), show); err != nil {
+			return err
+		}
+	}
+	for _, act := range specs {
+		if err := s.exec(fmt.Sprintf("bill the name %q on show %d", act.name, show),
+			`INSERT INTO show_text_acts (show_id, act_name, act_kind, position) VALUES (?, ?, ?, ?)`,
+			show, act.name, utils.NilIfEmpty(act.kind), act.position); err != nil {
 			return err
 		}
 	}
@@ -706,9 +827,12 @@ func (s *seeder) remove(doomed rowSet) error {
 			}
 		}
 	}
+	if err := s.removeArtistLinks(doomed.artists, owned.artists); err != nil {
+		return err
+	}
 	// Shows first: their delete cascades to show_venues, show_artists,
-	// show_dedup_keys, venue_show_alert_batch and venue_address_lookups, all
-	// proven to be tool rows.
+	// show_text_acts, show_dedup_keys, venue_show_alert_batch and
+	// venue_address_lookups, all proven to be tool rows.
 	for _, kind := range slices.Backward(doomed.byKind()) {
 		if len(kind.ids) == 0 {
 			continue
@@ -751,4 +875,28 @@ func (s *seeder) remove(doomed rowSet) error {
 		return fmt.Errorf("refusing: rows naming the deleted test rows were written during the run (%s); nothing was deleted, run it again", describeRefs(late))
 	}
 	return nil
+}
+
+// removeArtistLinks deletes the derived links of doomed artists, whose foreign
+// key to artists has no cascade. foreignRefs has proven every link of theirs to
+// be one ownedArtistLink accepts; the delete repeats the condition, so a link
+// somebody claims meanwhile stays, and the artist delete then fails and rolls
+// the run back.
+func (s *seeder) removeArtistLinks(doomed, owned []int64) error {
+	if len(doomed) == 0 {
+		return nil
+	}
+	own := ownedArtistLink("r", owned)
+	where := "(r.source_artist_id = ANY(?) OR r.target_artist_id = ANY(?)) AND " + own.sql
+	args := append([]any{idArray(doomed), idArray(doomed)}, own.args...)
+	// #nosec G202 -- where is built from literals; values are bound.
+	n, err := count(s.tx, "SELECT count(*) FROM artist_relationships r WHERE "+where, args...)
+	if err != nil {
+		return fmt.Errorf("count the test artists' links: %w", err)
+	}
+	if n == 0 {
+		return nil
+	}
+	return s.exec(fmt.Sprintf("remove %d links derived between test artists", n),
+		"DELETE FROM artist_relationships r WHERE "+where, args...)
 }
