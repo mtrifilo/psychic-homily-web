@@ -2333,6 +2333,58 @@ describe('ShowForm: name-only acts and party nights', () => {
     expect(body.text_acts).toEqual([{ name: 'Match' }])
   })
 
+  it('still offers name only for a typed name that equals an artist', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.type(nameInput(), 'Match{Enter}')
+    // Matched: an artist has no Instagram field here, and hides the party box.
+    expect(screen.queryByLabelText('Instagram Handle (Optional)')).toBeNull()
+    expect(box(PARTY)).toBeNull()
+
+    await user.click(box(NAME_ONLY)!)
+    // Past the delay after which leaving the name field matches it.
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(box(NAME_ONLY)).toBeChecked()
+    expect(box(PARTY)).not.toBeNull()
+    await setTitle(user, 'Emo Night')
+    await fillVenueAndDate(user)
+    const body = await submitted(user)
+    expect(body.artists).toEqual([])
+    expect(body.text_acts).toEqual([{ name: 'Match' }])
+  })
+
+  it('bills a typed name that equals an artist as that artist when left alone', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.type(nameInput(), 'Match{Enter}')
+    await fillVenueAndDate(user)
+    const body = await submitted(user)
+    expect(body.artists).toMatchObject([{ id: 999, name: 'Match' }])
+    expect(body).not.toHaveProperty('text_acts')
+  })
+
+  it('does not undo a bill somebody else adds while the form is open', async () => {
+    const user = userEvent.setup()
+    const opened = makeShow({ title: 'Film Music', artists: [], text_acts: [], night_kind: null, is_party_night: false })
+    const { rerender } = renderWithProviders(<ShowForm mode="edit" initialData={opened} />)
+    await user.type(screen.getByLabelText(/^Description/i), 'Doors at seven')
+    rerender(
+      <ShowForm
+        mode="edit"
+        initialData={{
+          ...opened,
+          text_acts: [{ name: 'Host', kind: null, position: 0, stated_position: 0 }],
+          night_kind: 'karaoke',
+          is_party_night: true,
+        }}
+      />
+    )
+    const updates = await saved(user)
+    expect(updates).not.toHaveProperty('text_acts')
+    expect(updates).not.toHaveProperty('night_kind')
+    expect(updates).not.toHaveProperty('is_party_night')
+  })
+
   it('accepts a blank bill once the named row beside it is gone', async () => {
     const user = userEvent.setup()
     renderWithProviders(<ShowForm mode="create" />)

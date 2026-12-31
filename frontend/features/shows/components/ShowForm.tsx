@@ -142,6 +142,7 @@ const showFormFields = {
         name: z.string(),
         set_type: z.enum(SET_TYPE_VALUES),
         matched_id: z.number().optional(),
+        matched_by_name: z.boolean().optional(),
         instagram_handle: z.string().optional(),
         name_only: z.boolean().optional(),
         kind: z.string().optional(),
@@ -149,10 +150,17 @@ const showFormFields = {
           .object({ row: z.number(), stated: z.number().nullable() })
           .optional(),
       })
-    )
-    .min(1, 'At least one artist is required'),
+    ),
   night_kind: z.string(),
   is_party_night: z.boolean(),
+  stored_night: z
+    .object({
+      has_artists: z.boolean(),
+      has_text_acts: z.boolean(),
+      night_kind: z.string(),
+      is_party_night: z.boolean(),
+    })
+    .optional(),
   date: z.string().min(1, 'Date is required').refine(
     (val) => {
       if (!val) return true
@@ -543,7 +551,7 @@ export function ShowForm({
             },
           ],
           artists: toArtistPayloads(value.artists),
-          ...nightUpdateFields(value, initialData),
+          ...nightUpdateFields(value),
         }
 
         updateMutation.mutate(
@@ -762,6 +770,9 @@ export function ShowForm({
                     if (!artist) return null
                     const isNew = !artist.matched_id && !isBlankRow(artist)
                     const nameOnly = isNew && isNameOnly(artist)
+                    // A typed name can equal an artist's by chance, so only a
+                    // picked artist settles that the act has a page.
+                    const canBeNameOnly = isNew || Boolean(artist.matched_by_name)
                     return (
                       <div className="space-y-2">
                         <form.Field name={`artists[${index}].name`}>
@@ -772,8 +783,12 @@ export function ShowForm({
                               showRemoveButton={artistsField.state.value.length > 1}
                               onRemove={() => handleRemoveArtist(index)}
                               keepTypedName={nameOnly}
-                              onArtistMatch={(artistId) => {
+                              onArtistMatch={(artistId, picked) => {
                                 form.setFieldValue(`artists[${index}].matched_id`, artistId)
+                                form.setFieldValue(
+                                  `artists[${index}].matched_by_name`,
+                                  artistId !== undefined && !picked
+                                )
                                 if (artistId) {
                                   // Clear instagram for matched artists
                                   form.setFieldValue(`artists[${index}].instagram_handle`, undefined)
@@ -785,13 +800,19 @@ export function ShowForm({
                             />
                           )}
                         </form.Field>
-                        {isNew && (
+                        {canBeNameOnly && (
                           <form.Field name={`artists[${index}].name_only`}>
                             {field => (
                               <CheckboxField
                                 id={field.name}
                                 checked={field.state.value ?? false}
-                                onChange={field.handleChange}
+                                onChange={checked => {
+                                  if (checked) {
+                                    form.setFieldValue(`artists[${index}].matched_id`, undefined)
+                                    form.setFieldValue(`artists[${index}].matched_by_name`, false)
+                                  }
+                                  field.handleChange(checked)
+                                }}
                                 label="Name only, no artist page"
                                 description="For a DJ, host, comedian or similar. An artist page is for a musical artist who releases music and plays live. The name shows as plain text, with no link."
                               />

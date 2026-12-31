@@ -20,8 +20,12 @@ interface ArtistInputProps {
   index: number
   onRemove?: () => void
   showRemoveButton?: boolean
-  /** Called when the artist match status changes (id = matched existing artist, undefined = new artist) */
-  onArtistMatch?: (artistId: number | undefined) => void
+  /**
+   * Called when the artist match status changes (id = matched existing artist,
+   * undefined = new artist). `picked` is true for a pick from the dropdown and
+   * false for a typed name that equals an artist's.
+   */
+  onArtistMatch?: (artistId: number | undefined, picked: boolean) => void
   /**
    * Leave the typed name as it is. Only a pick from the dropdown then matches
    * an artist, not a typed name that happens to equal one.
@@ -53,7 +57,7 @@ export function ArtistInput({
   // Handle artist selection from dropdown
   const handleArtistSelect = (artistName: string, artistId?: number) => {
     field.handleChange(artistName)
-    onArtistMatch?.(artistId)
+    onArtistMatch?.(artistId, true)
     setIsOpen(false)
     setSearchValue('')
   }
@@ -70,9 +74,9 @@ export function ArtistInput({
         if (exactMatch.name !== value) {
           field.handleChange(exactMatch.name)
         }
-        onArtistMatch?.(exactMatch.id)
+        onArtistMatch?.(exactMatch.id, false)
       } else {
-        onArtistMatch?.(undefined)
+        onArtistMatch?.(undefined, false)
       }
     }
     setIsOpen(false)
@@ -85,7 +89,7 @@ export function ArtistInput({
     setSearchValue(value)
     setIsOpen(value.length > 0)
     // Clear match when user types (they may be entering a new artist)
-    onArtistMatch?.(undefined)
+    onArtistMatch?.(undefined, false)
   }
 
   // Delay closing so a click on a dropdown item registers first.

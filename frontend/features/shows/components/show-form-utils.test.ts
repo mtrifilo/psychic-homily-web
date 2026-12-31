@@ -1066,14 +1066,14 @@ describe('name-only acts and party nights', () => {
       artists: [artistOne],
       text_acts: [{ name: 'Host', kind: null, position: 0 }],
     })
-    expect(wire(nightUpdateFields(showToFormValues(old), old))).toEqual({
+    expect(wire(nightUpdateFields(showToFormValues(old)))).toEqual({
       text_acts: [{ name: 'Host', position: 0 }],
     })
   })
 
   it('leaves the bill out of an edit that opened and stayed without one', () => {
     const show = makeShowResponse({ artists: [], text_acts: [] })
-    expect(wire(nightUpdateFields(showToFormValues(show), show))).toEqual({})
+    expect(wire(nightUpdateFields(showToFormValues(show)))).toEqual({})
   })
 
   it('opens a stored bill in running order, and an empty one on a blank row', () => {
@@ -1085,10 +1085,10 @@ describe('name-only acts and party nights', () => {
   })
 
   it('sends stored places back unchanged', () => {
-    expect(wire(nightUpdateFields(showToFormValues(mixed), mixed))).toEqual({
+    expect(wire(nightUpdateFields(showToFormValues(mixed)))).toEqual({
       text_acts: [{ name: 'Host', position: 1 }, { name: 'Closer', kind: 'DJ set' }],
     })
-    expect(wire(nightUpdateFields(showToFormValues(party), party))).toEqual({
+    expect(wire(nightUpdateFields(showToFormValues(party)))).toEqual({
       text_acts: [{ name: 'DJ Bemo Rouge', kind: 'DJ set' }],
     })
   })
@@ -1106,7 +1106,7 @@ describe('name-only acts and party nights', () => {
   it('does not pin an unplaced act when an artist is added under it', () => {
     const form = showToFormValues(party)
     form.artists.push(band('Band A'))
-    expect(wire(nightUpdateFields(form, party))).toEqual({
+    expect(wire(nightUpdateFields(form))).toEqual({
       text_acts: [{ name: 'DJ Bemo Rouge', kind: 'DJ set' }],
       is_party_night: false,
     })
@@ -1124,10 +1124,10 @@ describe('name-only acts and party nights', () => {
 
   it('says nothing extra about a show with only artists', () => {
     const show = makeShowResponse({ text_acts: [], night_kind: null, is_party_night: false })
-    expect(wire(nightUpdateFields(showToFormValues(show), show))).toEqual({})
+    expect(wire(nightUpdateFields(showToFormValues(show)))).toEqual({})
     // A payload from an API build that omits the fields.
     const old = makeShowResponse()
-    expect(wire(nightUpdateFields(showToFormValues(old), old))).toEqual({})
+    expect(wire(nightUpdateFields(showToFormValues(old)))).toEqual({})
     expect(wire(nightCreateFields(values({ artists: [band('Band A')] })))).toEqual({})
   })
 
@@ -1146,12 +1146,12 @@ describe('name-only acts and party nights', () => {
     const marked = makeShowResponse({ is_party_night: true })
     const form = showToFormValues(marked)
     expect(form.is_party_night).toBe(false)
-    expect(wire(nightUpdateFields(form, marked))).toEqual({ is_party_night: false })
+    expect(wire(nightUpdateFields(form))).toEqual({ is_party_night: false })
   })
 
   it('sends an empty text_acts beside an emptied bill, and clears the kind', () => {
     const show = makeShowResponse({ night_kind: 'karaoke' })
     const form = { ...showToFormValues(show), artists: [blank()], night_kind: ' ' }
-    expect(wire(nightUpdateFields(form, show))).toEqual({ text_acts: [], night_kind: '' })
+    expect(wire(nightUpdateFields(form))).toEqual({ text_acts: [], night_kind: '' })
   })
 })

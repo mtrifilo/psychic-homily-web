@@ -117,6 +117,8 @@ export interface FormArtist {
    */
   set_type: SetType
   matched_id?: number
+  /** The match is a typed name that equals an artist's, not a pick. */
+  matched_by_name?: boolean
   instagram_handle?: string
   /**
    * The name is stored as text, with no artist page. It means nothing beside a
@@ -126,8 +128,9 @@ export interface FormArtist {
   /** What the source calls a name-only act. */
   kind?: string
   /**
-   * Where a stored name-only act was when the form opened: its row, and the
-   * place somebody gave it, null when nobody did.
+   * Where a stored name-only act was when the form opened: `row` is its place
+   * on the resolved bill, which is its index among the named rows, and `stated`
+   * the place somebody gave it, null when nobody did.
    */
   stored_place?: { row: number; stated: number | null }
 }
@@ -191,7 +194,9 @@ export function toArtistPayloads(artists: FormArtist[]): ArtistPayload[] {
  * A new name states its place only when an artist follows it, which is when its
  * row says something: behind the last artist, "after everyone else" is the same
  * place and stays right when the bill grows. That place counts only the acts
- * that end up above it, so not one that goes last wherever its row is. A stored
+ * the API will put above it (PlaceShowTextActs in the backend), so not one that
+ * goes last wherever its row is: an unplaced act, or one whose stated place is
+ * past the end of the bill so far. A stored
  * act keeps the place it was given, or stays unplaced, unless a change to the
  * rows above moved it.
  */
@@ -207,7 +212,8 @@ export function toTextActPayloads(rows: FormArtist[]): SubmitTextAct[] {
     const keepsPlace = stored && (stored.stated === null || stored.row === index)
     const rowPlace = billHasArtist(billed.slice(index + 1)) ? actsAbove : undefined
     const position = keepsPlace ? (stored.stated ?? undefined) : rowPlace
-    if (position !== undefined && position <= actsAbove) actsAbove += 1
+    const billReachesPlace = position !== undefined && position <= actsAbove
+    if (billReachesPlace) actsAbove += 1
     return [
       {
         name: row.name.trim(),
@@ -254,28 +260,27 @@ export function nightCreateFields(value: FormValues): NightPayload {
 /**
  * {@link nightValues} for an edit, where an omitted key leaves the stored value.
  * The text acts are sent when the show had or has some, and when its last artist
- * was removed, since the API removes that one only beside them. A bill that
- * opened empty and stayed so is left out: the copy it opened from may be older
- * than the stored bill. A mark on a show that
+ * was removed, since the API removes that one only beside them. Everything is
+ * compared with what these values were read from, so a change somebody else
+ * makes while the form is open is not undone by an edit that left the field
+ * alone. A mark on a show that
  * now has an artist is taken off, so removing the artist later does not bring
  * the party night back.
  */
-export function nightUpdateFields(
-  value: FormValues,
-  stored: ShowResponse
-): NightPayload {
+export function nightUpdateFields(value: FormValues): NightPayload {
+  const stored = value.stored_night
   const { hasArtist, textActs, nightKind, party } = nightValues(value)
   return {
     text_acts:
       textActs.length > 0 ||
-      stored.text_acts?.length ||
-      (!hasArtist && stored.artists.length > 0)
+      stored?.has_text_acts ||
+      (!hasArtist && stored?.has_artists)
         ? textActs
         : undefined,
     night_kind:
-      nightKind !== (stored.night_kind?.trim() ?? '') ? nightKind : undefined,
+      nightKind !== (stored?.night_kind ?? '') ? nightKind : undefined,
     is_party_night:
-      party !== Boolean(stored.is_party_night) ? party : undefined,
+      party !== Boolean(stored?.is_party_night) ? party : undefined,
   }
 }
 
@@ -297,6 +302,17 @@ export interface FormValues {
   night_kind: string
   /** The party box. It holds its tick while an artist on the bill hides it. */
   is_party_night: boolean
+  /**
+   * On an edit, what the show stored when these values were read from it. It
+   * lives here because the form takes new values from a refetched show until
+   * somebody edits a field, and the two have to stay from the same read.
+   */
+  stored_night?: {
+    has_artists: boolean
+    has_text_acts: boolean
+    night_kind: string
+    is_party_night: boolean
+  }
   venue: {
     id?: number
     name: string
@@ -477,6 +493,13 @@ export function showToFormValues(show: ShowResponse): FormValues {
     artists: billToRows(show),
     night_kind: show.night_kind || '',
     is_party_night: isPartyNight(show),
+    stored_night: {
+      has_artists: show.artists.length > 0,
+      has_text_acts: Boolean(show.text_acts?.length),
+      night_kind: show.night_kind?.trim() ?? '',
+      // The mark itself, which can be left over on a show with an artist.
+      is_party_night: Boolean(show.is_party_night),
+    },
     venue: {
       // The show's existing venue, addressed by id, which is what lets the
       // state field below be blank: `associateVenues` resolves a venue
