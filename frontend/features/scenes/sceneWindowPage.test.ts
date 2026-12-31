@@ -350,7 +350,6 @@ describe('buildSceneWindowMetadata share image', () => {
       current: payload('2026-W34', '2026-08-17'),
       now: '2026-08-23T23:30:00-07:00',
       shown: ['2026-08-23'],
-      isoWeek: '2026-W34',
     },
     {
       // The night boundary still says Sunday; the backend and the page do not.
@@ -358,7 +357,6 @@ describe('buildSceneWindowMetadata share image', () => {
       current: payload('2026-W35', '2026-08-24'),
       now: '2026-08-24T01:30:00-07:00',
       shown: ['2026-08-28', '2026-08-29', '2026-08-30'],
-      isoWeek: '2026-W35',
     },
     {
       // Jan 1 to 3 2027 closes week 53 of 2026.
@@ -366,14 +364,12 @@ describe('buildSceneWindowMetadata share image', () => {
       current: payload('2026-W53', '2026-12-28'),
       now: '2027-01-01T19:00:00-07:00',
       shown: ['2027-01-01', '2027-01-02', '2027-01-03'],
-      isoWeek: '2026-W53',
     },
     {
       name: 'the first Monday of the new ISO year',
       current: payload('2027-W01', '2027-01-04'),
       now: '2027-01-04T01:30:00-07:00',
       shown: ['2027-01-08', '2027-01-09', '2027-01-10'],
-      isoWeek: '2027-W01',
     },
     {
       // Monday morning in Sydney is still Sunday in UTC and in the Americas.
@@ -386,13 +382,12 @@ describe('buildSceneWindowMetadata share image', () => {
       }),
       now: '2027-01-04T08:00:00+11:00',
       shown: ['2027-01-08', '2027-01-09', '2027-01-10'],
-      isoWeek: '2027-W01',
     },
-  ])('$name', async ({ current, now, shown, isoWeek }) => {
+  ])('$name', async ({ current, now, shown }) => {
     const result = await weekendShare(current, new Date(now))
 
     expect(result.shown).toEqual(shown)
-    expect(result.image?.url).toBe(cardUrl(current.slug, isoWeek))
+    expect(result.image?.url).toBe(cardUrl(current.slug, current.iso_week))
   })
 
   // Four weeks span several cards, and any one of them would misdescribe it.
