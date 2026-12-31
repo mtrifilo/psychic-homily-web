@@ -55,7 +55,7 @@ func (v *savedShows) apply(s *seeder) error {
 			key:       fmt.Sprintf("%02d", i+1),
 			eventDate: venueLocalDay(from, 3+7*i, s.loc),
 			venue:     main,
-			artist:    artist,
+			artists:   []int64{artist},
 		})
 	}
 	saved, err := s.ensureShows(savedShowsScenario, specs)

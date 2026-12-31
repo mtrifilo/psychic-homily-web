@@ -27,6 +27,10 @@ const (
 
 	namePrefix = "PSY Stage Test"
 	slugPrefix = "psy-stage-test"
+
+	// textActPrefix opens every text-only name the tool bills. The name is that
+	// row's only marker: show_text_acts records no source.
+	textActPrefix = namePrefix + " Act "
 )
 
 // The test venue's place. Tucson keeps the rows out of stage's default
@@ -81,15 +85,21 @@ func (in instance) venueSlug(r venueRole) string {
 }
 
 // artistName names a scenario's n-th artist. Each scenario bills only its own
-// artists, one per show, so two scenarios never put one artist at one venue on
-// one night, and no two test artists ever share a bill (relationship
-// derivation then finds no edge between them).
+// artists, so two scenarios never put one artist at one venue on one night, and
+// a link the relationship derivation finds between two artists on one bill
+// joins test artists only.
 func (in instance) artistName(scenario string, n int) string {
 	return fmt.Sprintf("%s Artist %s-%s-%d", namePrefix, in, scenario, n)
 }
 
 func (in instance) artistSlug(scenario string, n int) string {
 	return fmt.Sprintf("%s-artist-%s-%s-%d", slugPrefix, in, scenario, n)
+}
+
+// textActName is a scenario's n-th text-only name: a performer with no artist
+// row behind it.
+func (in instance) textActName(scenario string, n int) string {
+	return fmt.Sprintf("%s%s-%s-%d", textActPrefix, in, scenario, n)
 }
 
 // artistNamePattern is a LIKE pattern matching exactly this instance's artist

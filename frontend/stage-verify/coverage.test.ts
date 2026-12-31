@@ -130,6 +130,12 @@ describe('affectedEntries', () => {
       expect(a.uncovered).toEqual([])
     })
 
+    it('runs the party nights entry for a change to how a bill without an artist is read or printed', () => {
+      const a = affectedEntries(['frontend/features/shows/billView.ts', 'frontend/features/shows/components/PlainNames.tsx'], entries)
+      expect(a.run.map(r => r.entry.name)).toContain('shows.party-nights')
+      expect(a.uncovered).toEqual([])
+    })
+
     it('runs every entry whose checks read a venue alert date for a change to the date formatters', () => {
       const a = affectedEntries(['frontend/lib/utils/timeUtils.ts'], entries)
       expect(a.run.map(r => r.entry.name)).toEqual(expect.arrayContaining(['notifications.bell-venue-alert', 'venues.alert-arrival']))

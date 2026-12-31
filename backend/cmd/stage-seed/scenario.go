@@ -16,8 +16,8 @@ import (
 //
 // A scenario writes only through the seeder, which owns the markers, the
 // ownership checks and dry-run handling. Adding one that writes the tables the
-// seeder already knows (venues, artists, shows and their links, the test
-// user's bookmarks) is a file with a type that implements this interface and
+// seeder already knows (venues, artists, shows with their links and text-only
+// names, the test user's bookmarks) is a file with a type that implements this interface and
 // one entry in scenarios. It bills its own artists (artistName takes the
 // scenario), so it can never collide with another scenario's bill. A scenario
 // that writes any other table must also teach the reference check which of
@@ -34,8 +34,9 @@ type scenario interface {
 // scenarios is every scenario by the name a run, a feature-map entry or a
 // skill refers to it by. The name is also part of each of its shows' keys.
 var scenarios = map[string]func() scenario{
-	venueAlertScenario: func() scenario { return &venueAlert{} },
-	savedShowsScenario: func() scenario { return &savedShows{} },
+	venueAlertScenario:  func() scenario { return &venueAlert{} },
+	savedShowsScenario:  func() scenario { return &savedShows{} },
+	partyNightsScenario: func() scenario { return &partyNights{} },
 }
 
 func scenarioNames() []string {
