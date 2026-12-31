@@ -1,13 +1,9 @@
 package main
 
 import (
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -49,22 +45,8 @@ type input struct {
 	digest string
 }
 
-// readStrict decodes a file that a person reviewed, and gives a digest that names
-// its content.
-func readStrict(path, what string, into any) (digest string, err error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	if err := mbtool.DecodeStrict(bytes.NewReader(raw), into); err != nil {
-		return "", fmt.Errorf("%s is not a %s: %w", path, what, err)
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:8]), nil
-}
-
 func readInput(path string) (in input, err error) {
-	if in.digest, err = readStrict(path, "plan of repairs", &in.entries); err != nil {
+	if in.digest, err = mbtool.ReadReviewed(path, "plan of repairs", &in.entries); err != nil {
 		return input{}, err
 	}
 	if len(in.entries) == 0 {

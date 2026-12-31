@@ -27,6 +27,7 @@ import (
 //     never accrues, and says so to whoever runs it;
 //   - cmd/apply-musicbrainz-repairs, which puts deleted rows back, batch rows
 //     included, and accrues nothing new;
+//   - cmd/remove-album-labels, whose undo puts removed labels back: never accrues;
 //   - the seed commands, which accrue nothing.
 //
 // Merging artists moves no label, and there is no merge of releases or labels.
