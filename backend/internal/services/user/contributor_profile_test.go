@@ -2922,6 +2922,25 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Le
 	suite.Equal(wantLogged, logged)
 }
 
+// An author's own removal is not a decision on somebody else's comment.
+func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_ListAnAuthorsOwnCommentRemoval() {
+	author := suite.createTestUser("commentremover")
+	suite.auditLog.LogAction(author.ID, "delete_comment", "comment", 7, nil)
+
+	for name, viewer := range profileViewersOf(author.ID) {
+		entries, total, err := suite.profileService.GetContributionHistory(author.ID, 50, 0, "", viewer)
+		suite.Require().NoError(err)
+		suite.Equal(int64(1), total, name)
+		suite.Require().Len(entries, 1, name)
+		suite.Equal("delete_comment", entries[0].Action, name)
+
+		heatmap, err := suite.profileService.GetActivityHeatmap(author.ID, viewer)
+		suite.Require().NoError(err)
+		suite.Require().Len(heatmap.Days, 1, name)
+		suite.Equal(1, heatmap.Days[0].Count, name)
+	}
+}
+
 // assertProfileShowsOnlyTheApproval checks that one approve_show row is all that
 // the list, the calendar and the counts of a profile hold, for every viewer.
 func (suite *ContributorProfileServiceIntegrationTestSuite) assertProfileShowsOnlyTheApproval(moderator *authm.User) {

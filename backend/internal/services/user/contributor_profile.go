@@ -952,10 +952,12 @@ var contributionMetadataKeys = map[string][]string{
 	"reject_fulfillment":       nil,
 	"close_request":            nil,
 
-	// handlers/engagement. The comment actions record the commented-on entity's
+	// handlers/engagement. Creating a comment records the commented-on entity's
 	// id and the comment's own id; the entity id is the one the row's gate
 	// already decided, and the comment id names a comment whose own route
-	// decides who may read it.
+	// decides who may read it. Hiding and rejecting one record the admin's
+	// reason. The moderation decisions are in contributionAdminHistoryOnlyActions,
+	// so their rows are not served at all.
 	"create_comment":           nil,
 	"edit_comment":             nil,
 	"delete_comment":           nil,
@@ -1073,19 +1075,17 @@ var contributionAdminHistoryOnlyActions = []string{
 	"dismiss_artist_report",
 	"resolve_artist_report",
 
-	// Decisions on reported content: an admin hiding or restoring a comment, or
-	// changing the visibility of a collection somebody else created. A comment's
-	// row names the comment, which has no gate here, and the collection's gate
-	// reads its visibility NOW. Older rows of such a visibility change carry
-	// update_collection, which cannot be told apart from an ordinary edit.
-	"hide_comment",
-	"restore_comment",
+	// An admin changing the visibility of a collection somebody else created. The
+	// collection's gate reads its visibility NOW. Older rows of such a change
+	// carry update_collection, which cannot be told apart from an ordinary edit.
 	"moderate_collection_visibility",
 
-	// Decisions on other people's comments that no report has to precede: the
-	// review of a pending comment, and a removal by somebody who is not the
-	// author. An author's own removal is delete_comment, and so is every older
+	// Moderation decisions on comments. A row names the comment, which has no
+	// gate here. moderate_comment_removal is a removal by somebody who is not the
+	// author; an author's own removal is delete_comment, and so is every older
 	// removal, whoever made it.
+	"hide_comment",
+	"restore_comment",
 	"approve_comment",
 	"reject_comment",
 	"moderate_comment_removal",
