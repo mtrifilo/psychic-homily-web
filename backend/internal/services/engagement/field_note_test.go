@@ -823,8 +823,9 @@ func (suite *FieldNoteIntegrationTestSuite) TestDeleteFieldNote_WithinWindow_Suc
 	showID := suite.createPastShow("Delete Window OK", 2)
 	note := suite.agedFieldNote(user.ID, showID, "delete me", 5*time.Minute)
 
-	err := suite.commentService.DeleteComment(user.ID, note.ID, false)
+	moderated, err := suite.commentService.DeleteComment(user.ID, note.ID, false)
 	suite.Require().NoError(err)
+	suite.False(moderated)
 
 	var reloaded engagementm.Comment
 	suite.Require().NoError(suite.db.First(&reloaded, note.ID).Error)
@@ -836,7 +837,7 @@ func (suite *FieldNoteIntegrationTestSuite) TestDeleteFieldNote_OutOfWindow_403(
 	showID := suite.createPastShow("Delete Window Expired", 2)
 	note := suite.agedFieldNote(user.ID, showID, "stale note", FieldNoteEditWindow+time.Minute)
 
-	err := suite.commentService.DeleteComment(user.ID, note.ID, false)
+	_, err := suite.commentService.DeleteComment(user.ID, note.ID, false)
 	suite.Require().Error(err)
 	suite.Contains(err.Error(), "field note edit window has expired")
 
@@ -854,8 +855,9 @@ func (suite *FieldNoteIntegrationTestSuite) TestDeleteFieldNote_AdminOutOfWindow
 	showID := suite.createPastShow("Admin Override", 2)
 	note := suite.agedFieldNote(user.ID, showID, "old note", FieldNoteEditWindow+time.Minute)
 
-	err := suite.commentService.DeleteComment(admin.ID, note.ID, true)
+	moderated, err := suite.commentService.DeleteComment(admin.ID, note.ID, true)
 	suite.Require().NoError(err)
+	suite.True(moderated)
 
 	var reloaded engagementm.Comment
 	suite.Require().NoError(suite.db.First(&reloaded, note.ID).Error)

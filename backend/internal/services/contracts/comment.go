@@ -204,7 +204,10 @@ type CommentServiceInterface interface {
 	GetThread(rootID uint) ([]*CommentResponse, error)
 	UpdateComment(userID uint, commentID uint, req *UpdateCommentRequest) (*CommentResponse, error)
 	UpdateReplyPermission(userID uint, commentID uint, permission string) (*CommentResponse, error)
-	DeleteComment(userID uint, commentID uint, isAdmin bool) error
+	// DeleteComment reports moderated as true when the caller is not the author,
+	// which is what the audit row's action depends on. It means nothing when the
+	// error is set.
+	DeleteComment(userID uint, commentID uint, isAdmin bool) (moderated bool, err error)
 }
 
 // FieldNoteServiceInterface defines the contract for field note operations on shows.

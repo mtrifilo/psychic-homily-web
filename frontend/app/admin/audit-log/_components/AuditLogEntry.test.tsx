@@ -10,6 +10,9 @@ describe('AuditLogEntry', () => {
     ['publish_show', 'show', 'Published show', 'Show #42'],
     ['hide_comment', 'comment', 'Hid comment', 'comment #42'],
     ['restore_comment', 'comment', 'Restored comment', 'comment #42'],
+    ['approve_comment', 'comment', 'Approved comment', 'comment #42'],
+    ['reject_comment', 'comment', 'Rejected comment', 'comment #42'],
+    ['moderate_comment_removal', 'comment', 'Removed comment', 'comment #42'],
     [
       'moderate_collection_visibility',
       'collection',

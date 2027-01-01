@@ -95,6 +95,21 @@ const ACTION_CONFIG: Record<
     icon: <Eye className="h-4 w-4" />,
     color: 'text-chart-2',
   },
+  approve_comment: {
+    label: 'Approved comment',
+    icon: <CheckCircle className="h-4 w-4" />,
+    color: 'text-chart-2',
+  },
+  reject_comment: {
+    label: 'Rejected comment',
+    icon: <XCircle className="h-4 w-4" />,
+    color: 'text-destructive',
+  },
+  moderate_comment_removal: {
+    label: 'Removed comment',
+    icon: <EyeOff className="h-4 w-4" />,
+    color: 'text-muted-foreground',
+  },
   moderate_collection_visibility: {
     label: 'Changed collection visibility',
     icon: <Eye className="h-4 w-4" />,

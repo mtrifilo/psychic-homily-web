@@ -956,17 +956,18 @@ var contributionMetadataKeys = map[string][]string{
 	// id and the comment's own id; the entity id is the one the row's gate
 	// already decided, and the comment id names a comment whose own route
 	// decides who may read it.
-	"create_comment":          nil,
-	"edit_comment":            nil,
-	"delete_comment":          nil,
-	"update_reply_permission": nil,
-	"hide_comment":            nil,
-	"restore_comment":         nil,
-	"approve_comment":         nil,
-	"reject_comment":          nil,
-	"subscribe_comments":      nil,
-	"unsubscribe_comments":    nil,
-	"create_field_note":       nil,
+	"create_comment":           nil,
+	"edit_comment":             nil,
+	"delete_comment":           nil,
+	"update_reply_permission":  nil,
+	"hide_comment":             nil,
+	"restore_comment":          nil,
+	"approve_comment":          nil,
+	"reject_comment":           nil,
+	"moderate_comment_removal": nil,
+	"subscribe_comments":       nil,
+	"unsubscribe_comments":     nil,
+	"create_field_note":        nil,
 
 	// The SERVICE writers, which build the audit model directly rather than
 	// calling LogAction: five of them, producing the six actions below.
@@ -1075,13 +1076,19 @@ var contributionAdminHistoryOnlyActions = []string{
 	// Decisions on reported content: an admin hiding or restoring a comment, or
 	// changing the visibility of a collection somebody else created. A comment's
 	// row names the comment, which has no gate here, and the collection's gate
-	// reads its visibility NOW. approve_comment and reject_comment decide a
-	// PENDING comment, not a reported one, and are not in this group. Older rows
-	// of such a visibility change carry update_collection, which cannot be told
-	// apart from an ordinary edit.
+	// reads its visibility NOW. Older rows of such a visibility change carry
+	// update_collection, which cannot be told apart from an ordinary edit.
 	"hide_comment",
 	"restore_comment",
 	"moderate_collection_visibility",
+
+	// Decisions on other people's comments that no report has to precede: the
+	// review of a pending comment, and a removal by somebody who is not the
+	// author. An author's own removal is delete_comment, and so is every older
+	// removal, whoever made it.
+	"approve_comment",
+	"reject_comment",
+	"moderate_comment_removal",
 }
 
 // contributionVisibilitySQL returns the condition that decides ONE row of an

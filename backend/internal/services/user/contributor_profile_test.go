@@ -2874,10 +2874,10 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Wi
 	suite.assertProfileShowsOnlyTheApproval(moderator)
 }
 
-// Decisions on reports and on the reported content. Every reported entity is
+// Decisions on reports, on reported content and on other people's comments. Every reported entity is
 // public here, so no entity gate withholds a row. The decisions are written out
 // rather than read from the list under test.
-func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_LeaveOutReportDecisions() {
+func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_LeaveOutModerationDecisions() {
 	moderator := suite.createTestUser("reportmod")
 	submitter := suite.createTestUser("reportsubmitter")
 	show := suite.createShow(submitter.ID, "Reported Public Show")
@@ -2899,6 +2899,9 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Le
 		{"resolve_entity_report", "artist", 6},
 		{"hide_comment", "comment", 7},
 		{"restore_comment", "comment", 7},
+		{"approve_comment", "comment", 8},
+		{"reject_comment", "comment", 9},
+		{"moderate_comment_removal", "comment", 10},
 		{"moderate_collection_visibility", "collection", collection.ID},
 	}
 	wantLogged := map[string]int{"approve_show": 1}
