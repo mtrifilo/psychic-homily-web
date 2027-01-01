@@ -871,7 +871,7 @@ func (s *CommentService) GetCommentEditHistory(requesterID uint, commentID uint)
 }
 
 // DeleteComment performs a soft delete by setting visibility.
-// Authors set hidden_by_user; admins set hidden_by_mod.
+// Authors set hidden_by_user; an admin who is not the author sets hidden_by_mod.
 //
 // For field notes (PSY-567), the author-delete path additionally enforces the
 // FieldNoteEditWindow grace period — out-of-window author deletes return an
@@ -881,22 +881,24 @@ func (s *CommentService) GetCommentEditHistory(requesterID uint, commentID uint)
 // field note is treated as a user action and is also bounded by the window
 // (admins authoring field notes don't get a special-case bypass — the
 // window guarantee is per-author, not per-role).
-func (s *CommentService) DeleteComment(userID uint, commentID uint, isAdmin bool) error {
+func (s *CommentService) DeleteComment(userID uint, commentID uint, isAdmin bool) (bool, error) {
 	if s.db == nil {
-		return errors.New("database not initialized")
+		return false, errors.New("database not initialized")
 	}
 
 	var comment engagementm.Comment
 	if err := s.db.First(&comment, commentID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return apperrors.ErrCommentNotFound()
+			return false, apperrors.ErrCommentNotFound()
 		}
-		return fmt.Errorf("failed to fetch comment: %w", err)
+		return false, fmt.Errorf("failed to fetch comment: %w", err)
 	}
 
+	isAuthor := shared.IsSameUser(comment.UserID, userID)
+
 	// Non-admin users can only delete their own comments
-	if !isAdmin && !shared.IsSameUser(comment.UserID, userID) {
-		return apperrors.ErrCommentForbidden("only the comment author or an admin can delete this comment")
+	if !isAdmin && !isAuthor {
+		return false, apperrors.ErrCommentForbidden("only the comment author or an admin can delete this comment")
 	}
 
 	// PSY-567: field-note window applies to author self-deletes (incl.
@@ -904,13 +906,13 @@ func (s *CommentService) DeleteComment(userID uint, commentID uint, isAdmin bool
 	// per-role). Admin moderation of someone else's note bypasses it,
 	// which is the out-of-window retraction path the AC mentions.
 	if comment.Kind == engagementm.CommentKindFieldNote &&
-		shared.IsSameUser(comment.UserID, userID) &&
+		isAuthor &&
 		!withinFieldNoteEditWindow(comment.CreatedAt) {
-		return apperrors.ErrCommentForbidden("field note edit window has expired")
+		return false, apperrors.ErrCommentForbidden("field note edit window has expired")
 	}
 
 	visibility := engagementm.CommentVisibilityHiddenByUser
-	if isAdmin && !shared.IsSameUser(comment.UserID, userID) {
+	if !isAuthor {
 		visibility = engagementm.CommentVisibilityHiddenByMod
 	}
 
@@ -918,10 +920,10 @@ func (s *CommentService) DeleteComment(userID uint, commentID uint, isAdmin bool
 		"visibility": visibility,
 		"updated_at": time.Now(),
 	}).Error; err != nil {
-		return fmt.Errorf("failed to delete comment: %w", err)
+		return false, fmt.Errorf("failed to delete comment: %w", err)
 	}
 
-	return nil
+	return !isAuthor, nil
 }
 
 // ============================================================================

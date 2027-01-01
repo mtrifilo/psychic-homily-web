@@ -34,7 +34,7 @@ type CommentWriter interface {
 	CreateComment(userID uint, req *contracts.CreateCommentRequest) (*contracts.CommentResponse, error)
 	UpdateComment(userID uint, commentID uint, req *contracts.UpdateCommentRequest) (*contracts.CommentResponse, error)
 	UpdateReplyPermission(userID uint, commentID uint, permission string) (*contracts.CommentResponse, error)
-	DeleteComment(userID uint, commentID uint, isAdmin bool) error
+	DeleteComment(userID uint, commentID uint, isAdmin bool) (moderated bool, err error)
 }
 
 // CommentVoteReader supplies per-user vote lookups for populating
@@ -699,7 +699,7 @@ func (h *CommentHandler) DeleteCommentHandler(ctx context.Context, req *DeleteCo
 		return nil, err
 	}
 
-	err = h.writer.DeleteComment(user.ID, uint(commentID), user.IsAdmin)
+	moderated, err := h.writer.DeleteComment(user.ID, uint(commentID), user.IsAdmin)
 	if err != nil {
 		// Out-of-window field-note self-delete surfaces as
 		// CodeCommentForbidden (403). After expiry the row is immutable
@@ -714,10 +714,16 @@ func (h *CommentHandler) DeleteCommentHandler(ctx context.Context, req *DeleteCo
 		)
 	}
 
-	// Audit log (fire and forget)
+	// Audit log (fire and forget). A removal by somebody other than the author is
+	// a moderation decision, which profiles leave out, so it has an action of its
+	// own.
+	action := "delete_comment"
+	if moderated {
+		action = "moderate_comment_removal"
+	}
 	if h.auditLogService != nil {
 		servicesshared.SubmitAuditWrite("audit_log", func() {
-			h.auditLogService.LogAction(user.ID, "delete_comment", "comment", uint(commentID), nil)
+			h.auditLogService.LogAction(user.ID, action, "comment", uint(commentID), nil)
 		})
 	}
 
