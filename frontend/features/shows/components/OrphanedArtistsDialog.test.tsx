@@ -23,6 +23,9 @@ vi.mock('@/lib/api', () => ({
 
 // --- Helpers ---
 
+const GENERIC_DELETE_FAILURE =
+  'Some artists could not be deleted. Please try again.'
+
 function makeArtist(overrides: Partial<OrphanedArtist> = {}): OrphanedArtist {
   return {
     id: 1,
@@ -140,32 +143,9 @@ describe('OrphanedArtistsDialog', () => {
       })
     })
 
-    it('shows an error and stays open when a delete fails', async () => {
-      const user = userEvent.setup()
-      const onClose = vi.fn()
-      mockApiRequest.mockRejectedValue(new Error('still associated'))
-
-      renderWithProviders(
-        <OrphanedArtistsDialog
-          open
-          onClose={onClose}
-          artists={[makeArtist()]}
-        />
-      )
-
-      await user.click(screen.getByRole('button', { name: /Delete Artist/i }))
-
-      expect(
-        await screen.findByText(/Failed to delete some artists/i)
-      ).toBeInTheDocument()
-      // On failure the dialog must not close or signal completion.
-      expect(onClose).not.toHaveBeenCalled()
-    })
-
     // The API refuses a non-admin delete of an artist other people have engaged
-    // with, and its 403 body is the only accurate explanation: the generic line
-    // blames shows, which is not why this one was refused, and sends the reader
-    // to look at the wrong thing.
+    // with, and its 403 body is the only explanation: the generic line names no
+    // cause, and its advice to try again cannot help with a refusal.
     it('shows the API reason when the delete is refused as forbidden', async () => {
       const user = userEvent.setup()
       const refusal = Object.assign(
@@ -191,7 +171,7 @@ describe('OrphanedArtistsDialog', () => {
         await screen.findByText(/other people have engaged with it/i)
       ).toBeInTheDocument()
       expect(
-        screen.queryByText(/Failed to delete some artists/i)
+        screen.queryByText(GENERIC_DELETE_FAILURE)
       ).not.toBeInTheDocument()
     })
 
@@ -215,36 +195,45 @@ describe('OrphanedArtistsDialog', () => {
 
       expect(await screen.findByText(reason)).toBeInTheDocument()
       expect(
-        screen.queryByText(/Failed to delete some artists/i)
+        screen.queryByText(GENERIC_DELETE_FAILURE)
       ).not.toBeInTheDocument()
       expect(onClose).not.toHaveBeenCalled()
     })
 
-    // Every other failure keeps the generic line: those bodies are written for
-    // an operator (they carry request ids and internal detail), not for the
-    // person looking at this dialog.
-    it('keeps the generic message for a failure that is no refusal', async () => {
+    // Every failure that is no refusal gets the generic line: those messages are
+    // written for an operator (they carry request ids and internal detail), not
+    // for the person looking at this dialog.
+    it.each([
+      ['a network error', new TypeError('Failed to fetch')],
+      [
+        'a 500',
+        Object.assign(
+          new Error('Failed to delete artist (request_id: abc123)'),
+          { status: 500 }
+        ),
+      ],
+      [
+        'a 404',
+        Object.assign(new Error('Artist not found'), { status: 404 }),
+      ],
+    ])('shows the generic line and stays open after %s', async (_, failure) => {
       const user = userEvent.setup()
-      const serverError = Object.assign(
-        new Error('Failed to delete artist (request_id: abc123)'),
-        { status: 500 }
-      )
-      mockApiRequest.mockRejectedValue(serverError)
+      const onClose = vi.fn()
+      mockApiRequest.mockRejectedValue(failure)
 
       renderWithProviders(
         <OrphanedArtistsDialog
           open
-          onClose={vi.fn()}
+          onClose={onClose}
           artists={[makeArtist()]}
         />
       )
 
       await user.click(screen.getByRole('button', { name: /Delete Artist/i }))
 
-      expect(
-        await screen.findByText(/Failed to delete some artists/i)
-      ).toBeInTheDocument()
-      expect(screen.queryByText(/request_id/i)).not.toBeInTheDocument()
+      expect(await screen.findByText(GENERIC_DELETE_FAILURE)).toBeInTheDocument()
+      expect(screen.queryByText(failure.message)).not.toBeInTheDocument()
+      expect(onClose).not.toHaveBeenCalled()
     })
 
     // A mixed result is routine now that one orphan can be refused with 403

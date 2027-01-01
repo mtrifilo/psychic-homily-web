@@ -16,16 +16,17 @@ import { Button } from '@/components/ui/button'
 import { getErrorStatus } from '@/lib/errors'
 
 const GENERIC_DELETE_FAILURE =
-  'Failed to delete some artists. They may have been associated with other shows.'
+  'Some artists could not be deleted. Please try again.'
 
 /**
  * Explain a failed delete.
  *
- * The generic line is a guess. The API names its reason for the two refusals it
- * can give: 403 when other people have engaged with the artist and the caller is
- * not an admin, 409 when the artist still has records such as shows or releases.
- * Only those messages are passed through, because only their bodies are written
- * for this reader rather than for an operator.
+ * The API names its reason for the two refusals it can give: 403 when other
+ * people have engaged with the artist and the caller is not an admin, 409 when
+ * the artist still has records such as shows or releases. Only those messages
+ * are passed through, because only their bodies are written for this reader
+ * rather than for an operator. Every other failure gets the generic line, which
+ * names no cause.
  */
 function deleteFailureMessage(err: unknown): string {
   const status = getErrorStatus(err)
