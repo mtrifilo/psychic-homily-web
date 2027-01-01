@@ -220,9 +220,11 @@ func (s *VenueBillNetworkIntegrationSuite) TestWindowFilter() {
 	b := s.seedArtist("Win-B")
 
 	now := time.Now().UTC()
-	// Two shows two years ago — out of 12m and out of "current year".
-	s.seedShowAtVenue(now.AddDate(-2, 0, 0), venue, a.ID, b.ID)
-	s.seedShowAtVenue(now.AddDate(-2, -1, 0), venue, a.ID, b.ID)
+	twoYearsAgo := now.Year() - 2
+	// Two shows in one calendar year, out of 12m and out of the current year. Mid-year,
+	// because "a month earlier" is another year when the test runs in January.
+	s.seedShowAtVenue(time.Date(twoYearsAgo, time.July, 15, 20, 0, 0, 0, time.UTC), venue, a.ID, b.ID)
+	s.seedShowAtVenue(time.Date(twoYearsAgo, time.June, 15, 20, 0, 0, 0, time.UTC), venue, a.ID, b.ID)
 
 	all, err := s.deps.VenueService.GetVenueBillNetwork(venue.ID, "all", nil)
 	s.Require().NoError(err)
@@ -246,7 +248,6 @@ func (s *VenueBillNetworkIntegrationSuite) TestWindowFilter() {
 	s.Equal(0, currentYrGraph.Venue.EdgeCount)
 
 	// The actual seeded year (2 years ago) should surface the edge.
-	twoYearsAgo := now.AddDate(-2, 0, 0).Year()
 	twoAgoGraph, err := s.deps.VenueService.GetVenueBillNetwork(venue.ID, "year", &twoYearsAgo)
 	s.Require().NoError(err)
 	s.Equal(1, twoAgoGraph.Venue.EdgeCount, "year=%d should surface the seeded edge", twoYearsAgo)
