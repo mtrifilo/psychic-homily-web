@@ -202,9 +202,8 @@ describe('OrphanedArtistsDialog', () => {
       expect(onClose).not.toHaveBeenCalled()
     })
 
-    // Every failure that is no refusal gets the generic line: those messages are
-    // written for an operator (they carry request ids and internal detail), not
-    // for the person looking at this dialog.
+    // Only a 403 or 409 message is shown as sent. Every other failure, answered
+    // or not, gets the generic line, and its own message stays off screen.
     it.each([
       ...NO_ANSWER_FAILURES,
       [
