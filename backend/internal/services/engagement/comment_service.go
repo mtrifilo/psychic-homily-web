@@ -871,8 +871,7 @@ func (s *CommentService) GetCommentEditHistory(requesterID uint, commentID uint)
 }
 
 // DeleteComment performs a soft delete by setting visibility.
-// Authors set hidden_by_user; an admin who is not the author sets hidden_by_mod,
-// and the returned flag is true.
+// Authors set hidden_by_user; an admin who is not the author sets hidden_by_mod.
 //
 // For field notes (PSY-567), the author-delete path additionally enforces the
 // FieldNoteEditWindow grace period — out-of-window author deletes return an

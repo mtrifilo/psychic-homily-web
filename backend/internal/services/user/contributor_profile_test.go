@@ -2874,9 +2874,9 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Wi
 	suite.assertProfileShowsOnlyTheApproval(moderator)
 }
 
-// Decisions on reports, on reported content and on other people's comments. Every reported entity is
-// public here, so no entity gate withholds a row. The decisions are written out
-// rather than read from the list under test.
+// Decisions on reports, on reported content and on other people's comments.
+// Every reported entity is public here, so no entity gate withholds a row. The
+// decisions are written out rather than read from the list under test.
 func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_LeaveOutModerationDecisions() {
 	moderator := suite.createTestUser("reportmod")
 	submitter := suite.createTestUser("reportsubmitter")
