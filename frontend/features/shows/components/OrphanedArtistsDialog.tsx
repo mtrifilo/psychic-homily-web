@@ -25,8 +25,7 @@ const GENERIC_DELETE_FAILURE =
  * people have engaged with the artist and the caller is not an admin, 409 when
  * the artist still has records such as shows or releases. Only those messages
  * are passed through, because only their bodies are written for this reader
- * rather than for an operator. Every other failure gets the generic line, which
- * names no cause.
+ * rather than for an operator. Every other failure gets the generic line.
  */
 function deleteFailureMessage(err: unknown): string {
   const status = getErrorStatus(err)

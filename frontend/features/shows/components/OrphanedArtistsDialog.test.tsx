@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { deferred } from '@/test/inflightOrdering'
+import { NO_ANSWER_FAILURES } from '@/test/requestFailures'
 import { renderWithProviders } from '@/test/utils'
+import { ApiError } from '@/lib/errors'
 import { OrphanedArtistsDialog } from './OrphanedArtistsDialog'
 import type { OrphanedArtist } from '../types'
 
@@ -204,18 +206,14 @@ describe('OrphanedArtistsDialog', () => {
     // written for an operator (they carry request ids and internal detail), not
     // for the person looking at this dialog.
     it.each([
-      ['a network error', new TypeError('Failed to fetch')],
+      ...NO_ANSWER_FAILURES,
       [
         'a 500',
-        Object.assign(
-          new Error('Failed to delete artist (request_id: abc123)'),
-          { status: 500 }
-        ),
+        new ApiError('Failed to delete artist (request_id: abc123)', {
+          status: 500,
+        }),
       ],
-      [
-        'a 404',
-        Object.assign(new Error('Artist not found'), { status: 404 }),
-      ],
+      ['a 404', new ApiError('Artist not found', { status: 404 })],
     ])('shows the generic line and stays open after %s', async (_, failure) => {
       const user = userEvent.setup()
       const onClose = vi.fn()
