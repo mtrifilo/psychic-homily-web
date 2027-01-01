@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   alsoTonightRailTitle,
   alsoTonightSeeAllHref,
@@ -14,6 +14,15 @@ import {
   makeRailVenue,
   makeVenueShow,
 } from './showRails.fixtures'
+
+// The fixtures are dated 2026, and a date prints its year unless that is the current
+// one. Mid-year, so that the runtime and every venue are in the same year.
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-07-01T12:00:00Z'), toFake: ['Date'] })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe('buildAlsoTonightRail', () => {
   it('builds nothing without a payload, so a pending rail is an absent rail', () => {
