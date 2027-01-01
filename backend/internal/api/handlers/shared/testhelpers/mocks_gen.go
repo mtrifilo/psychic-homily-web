@@ -1222,7 +1222,7 @@ type MockCommentService struct {
 	GetThreadFn             func(uint) ([]*contracts.CommentResponse, error)
 	UpdateCommentFn         func(uint, uint, *contracts.UpdateCommentRequest) (*contracts.CommentResponse, error)
 	UpdateReplyPermissionFn func(uint, uint, string) (*contracts.CommentResponse, error)
-	DeleteCommentFn         func(uint, uint, bool) error
+	DeleteCommentFn         func(uint, uint, bool) (bool, error)
 }
 
 func (m *MockCommentService) CreateComment(userID uint, req *contracts.CreateCommentRequest) (*contracts.CommentResponse, error) {
@@ -1261,11 +1261,11 @@ func (m *MockCommentService) UpdateReplyPermission(userID uint, commentID uint, 
 	}
 	return nil, nil
 }
-func (m *MockCommentService) DeleteComment(userID uint, commentID uint, isAdmin bool) error {
+func (m *MockCommentService) DeleteComment(userID uint, commentID uint, isAdmin bool) (bool, error) {
 	if m.DeleteCommentFn != nil {
 		return m.DeleteCommentFn(userID, commentID, isAdmin)
 	}
-	return nil
+	return false, nil
 }
 
 // ============================================================================

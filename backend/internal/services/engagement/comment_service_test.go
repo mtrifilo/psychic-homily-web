@@ -67,7 +67,7 @@ func TestCommentService_NilDB(t *testing.T) {
 	})
 
 	t.Run("DeleteComment_NilDB", func(t *testing.T) {
-		err := svc.DeleteComment(1, 1, false)
+		_, err := svc.DeleteComment(1, 1, false)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "database not initialized")
 	})
@@ -979,7 +979,8 @@ func (suite *CommentServiceIntegrationTestSuite) TestListComments_HiddenNotVisib
 		EntityID:   artistID,
 		Body:       "Will be hidden",
 	})
-	suite.Require().NoError(suite.commentService.DeleteComment(user.ID, comment.ID, false))
+	_, err := suite.commentService.DeleteComment(user.ID, comment.ID, false)
+	suite.Require().NoError(err)
 
 	// List should not include hidden comments by default
 	result, err := suite.commentService.ListCommentsForEntity("artist", artistID, contracts.CommentListFilters{})
@@ -1167,8 +1168,9 @@ func (suite *CommentServiceIntegrationTestSuite) TestDeleteComment_OwnComment() 
 		Body:       "Will delete myself",
 	})
 
-	err := suite.commentService.DeleteComment(user.ID, comment.ID, false)
+	moderated, err := suite.commentService.DeleteComment(user.ID, comment.ID, false)
 	suite.Require().NoError(err)
+	suite.False(moderated)
 
 	// Verify visibility changed
 	var c engagementm.Comment
@@ -1187,8 +1189,9 @@ func (suite *CommentServiceIntegrationTestSuite) TestDeleteComment_AdminDeletesO
 		Body:       "Will be moderated",
 	})
 
-	err := suite.commentService.DeleteComment(admin.ID, comment.ID, true)
+	moderated, err := suite.commentService.DeleteComment(admin.ID, comment.ID, true)
 	suite.Require().NoError(err)
+	suite.True(moderated)
 
 	// Verify visibility changed to hidden_by_mod
 	var c engagementm.Comment
@@ -1207,13 +1210,13 @@ func (suite *CommentServiceIntegrationTestSuite) TestDeleteComment_NonAuthorNonA
 		Body:       "User 1's comment",
 	})
 
-	err := suite.commentService.DeleteComment(user2.ID, comment.ID, false)
+	_, err := suite.commentService.DeleteComment(user2.ID, comment.ID, false)
 	suite.Error(err)
 	suite.Contains(err.Error(), "only the comment author or an admin")
 }
 
 func (suite *CommentServiceIntegrationTestSuite) TestDeleteComment_NotFound() {
-	err := suite.commentService.DeleteComment(1, 999999, false)
+	_, err := suite.commentService.DeleteComment(1, 999999, false)
 	suite.Error(err)
 	suite.Contains(err.Error(), "comment not found")
 }
@@ -1229,8 +1232,9 @@ func (suite *CommentServiceIntegrationTestSuite) TestDeleteComment_AdminDeletesO
 	})
 
 	// Admin deleting own comment should be hidden_by_user (author=admin)
-	err := suite.commentService.DeleteComment(admin.ID, comment.ID, true)
+	moderated, err := suite.commentService.DeleteComment(admin.ID, comment.ID, true)
 	suite.Require().NoError(err)
+	suite.False(moderated)
 
 	var c engagementm.Comment
 	suite.db.First(&c, comment.ID)

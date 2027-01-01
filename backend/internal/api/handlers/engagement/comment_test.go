@@ -729,8 +729,8 @@ func TestDeleteComment_InvalidID(t *testing.T) {
 func TestDeleteComment_NotFound(t *testing.T) {
 	mock := &testhelpers.MockCommentService{
 		GetCommentFn: writeGateParent,
-		DeleteCommentFn: func(userID uint, commentID uint, isAdmin bool) error {
-			return apperrors.ErrCommentNotFound()
+		DeleteCommentFn: func(userID uint, commentID uint, isAdmin bool) (bool, error) {
+			return false, apperrors.ErrCommentNotFound()
 		},
 	}
 	h := NewCommentHandler(mock, mock, nil, nil, testhelpers.AllShowsVisible())
@@ -741,8 +741,8 @@ func TestDeleteComment_NotFound(t *testing.T) {
 func TestDeleteComment_ForbiddenNotAuthorOrAdmin(t *testing.T) {
 	mock := &testhelpers.MockCommentService{
 		GetCommentFn: writeGateParent,
-		DeleteCommentFn: func(userID uint, commentID uint, isAdmin bool) error {
-			return apperrors.ErrCommentForbidden("only the comment author or an admin can delete this comment")
+		DeleteCommentFn: func(userID uint, commentID uint, isAdmin bool) (bool, error) {
+			return false, apperrors.ErrCommentForbidden("only the comment author or an admin can delete this comment")
 		},
 	}
 	h := NewCommentHandler(mock, mock, nil, nil, testhelpers.AllShowsVisible())
@@ -753,7 +753,7 @@ func TestDeleteComment_ForbiddenNotAuthorOrAdmin(t *testing.T) {
 func TestDeleteComment_SuccessOwn(t *testing.T) {
 	mock := &testhelpers.MockCommentService{
 		GetCommentFn: writeGateParent,
-		DeleteCommentFn: func(userID uint, commentID uint, isAdmin bool) error {
+		DeleteCommentFn: func(userID uint, commentID uint, isAdmin bool) (bool, error) {
 			if userID != 10 {
 				t.Errorf("expected userID=10, got %d", userID)
 			}
@@ -763,7 +763,7 @@ func TestDeleteComment_SuccessOwn(t *testing.T) {
 			if isAdmin {
 				t.Error("expected isAdmin=false")
 			}
-			return nil
+			return false, nil
 		},
 	}
 	h := NewCommentHandler(mock, mock, nil, &testhelpers.MockAuditLogService{}, testhelpers.AllShowsVisible())
@@ -776,11 +776,11 @@ func TestDeleteComment_SuccessOwn(t *testing.T) {
 func TestDeleteComment_SuccessAdmin(t *testing.T) {
 	mock := &testhelpers.MockCommentService{
 		GetCommentFn: writeGateParent,
-		DeleteCommentFn: func(userID uint, commentID uint, isAdmin bool) error {
+		DeleteCommentFn: func(userID uint, commentID uint, isAdmin bool) (bool, error) {
 			if !isAdmin {
 				t.Error("expected isAdmin=true for admin delete")
 			}
-			return nil
+			return false, nil
 		},
 	}
 	h := NewCommentHandler(mock, mock, nil, &testhelpers.MockAuditLogService{}, testhelpers.AllShowsVisible())
@@ -793,8 +793,8 @@ func TestDeleteComment_SuccessAdmin(t *testing.T) {
 func TestDeleteComment_ServiceError(t *testing.T) {
 	mock := &testhelpers.MockCommentService{
 		GetCommentFn: writeGateParent,
-		DeleteCommentFn: func(userID uint, commentID uint, isAdmin bool) error {
-			return fmt.Errorf("database error")
+		DeleteCommentFn: func(userID uint, commentID uint, isAdmin bool) (bool, error) {
+			return false, fmt.Errorf("database error")
 		},
 	}
 	h := NewCommentHandler(mock, mock, nil, nil, testhelpers.AllShowsVisible())

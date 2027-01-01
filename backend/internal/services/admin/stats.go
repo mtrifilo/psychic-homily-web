@@ -249,6 +249,9 @@ func mapActionToEventType(action string) string {
 
 		"hide_comment":                   "comment_hidden",
 		"restore_comment":                "comment_restored",
+		"approve_comment":                "comment_approved",
+		"reject_comment":                 "comment_rejected",
+		"moderate_comment_removal":       "comment_removed",
 		"moderate_collection_visibility": "collection_visibility_changed",
 	}
 	if eventType, ok := mapping[action]; ok {
@@ -308,6 +311,9 @@ func buildDescription(action, entityType string, entityID uint) string {
 
 		"hide_comment":                   "Comment #%d was hidden",
 		"restore_comment":                "Comment #%d was restored",
+		"approve_comment":                "Comment #%d was approved",
+		"reject_comment":                 "Comment #%d was rejected",
+		"moderate_comment_removal":       "Comment #%d was removed",
 		"moderate_collection_visibility": "Collection #%d had its visibility changed",
 	}
 	if template, ok := actionDescriptions[action]; ok {

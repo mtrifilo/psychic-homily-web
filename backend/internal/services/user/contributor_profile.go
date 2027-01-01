@@ -952,21 +952,24 @@ var contributionMetadataKeys = map[string][]string{
 	"reject_fulfillment":       nil,
 	"close_request":            nil,
 
-	// handlers/engagement. The comment actions record the commented-on entity's
+	// handlers/engagement. Creating a comment records the commented-on entity's
 	// id and the comment's own id; the entity id is the one the row's gate
 	// already decided, and the comment id names a comment whose own route
-	// decides who may read it.
-	"create_comment":          nil,
-	"edit_comment":            nil,
-	"delete_comment":          nil,
-	"update_reply_permission": nil,
-	"hide_comment":            nil,
-	"restore_comment":         nil,
-	"approve_comment":         nil,
-	"reject_comment":          nil,
-	"subscribe_comments":      nil,
-	"unsubscribe_comments":    nil,
-	"create_field_note":       nil,
+	// decides who may read it. Hiding and rejecting one record the admin's
+	// reason. The moderation decisions are in contributionAdminHistoryOnlyActions,
+	// so their rows are not served at all.
+	"create_comment":           nil,
+	"edit_comment":             nil,
+	"delete_comment":           nil,
+	"update_reply_permission":  nil,
+	"hide_comment":             nil,
+	"restore_comment":          nil,
+	"approve_comment":          nil,
+	"reject_comment":           nil,
+	"moderate_comment_removal": nil,
+	"subscribe_comments":       nil,
+	"unsubscribe_comments":     nil,
+	"create_field_note":        nil,
 
 	// The SERVICE writers, which build the audit model directly rather than
 	// calling LogAction: five of them, producing the six actions below.
@@ -1072,16 +1075,20 @@ var contributionAdminHistoryOnlyActions = []string{
 	"dismiss_artist_report",
 	"resolve_artist_report",
 
-	// Decisions on reported content: an admin hiding or restoring a comment, or
-	// changing the visibility of a collection somebody else created. A comment's
-	// row names the comment, which has no gate here, and the collection's gate
-	// reads its visibility NOW. approve_comment and reject_comment decide a
-	// PENDING comment, not a reported one, and are not in this group. Older rows
-	// of such a visibility change carry update_collection, which cannot be told
-	// apart from an ordinary edit.
+	// An admin changing the visibility of a collection somebody else created. The
+	// collection's gate reads its visibility NOW. Older rows of such a change
+	// carry update_collection, which cannot be told apart from an ordinary edit.
+	"moderate_collection_visibility",
+
+	// Moderation decisions on comments. A row names the comment, which has no
+	// gate here. moderate_comment_removal is a removal by somebody who is not the
+	// author; an author's own removal is delete_comment, and so is every older
+	// removal, whoever made it.
 	"hide_comment",
 	"restore_comment",
-	"moderate_collection_visibility",
+	"approve_comment",
+	"reject_comment",
+	"moderate_comment_removal",
 }
 
 // contributionVisibilitySQL returns the condition that decides ONE row of an

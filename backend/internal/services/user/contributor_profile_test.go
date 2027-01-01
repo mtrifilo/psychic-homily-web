@@ -2874,10 +2874,10 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Wi
 	suite.assertProfileShowsOnlyTheApproval(moderator)
 }
 
-// Decisions on reports and on the reported content. Every reported entity is
-// public here, so no entity gate withholds a row. The decisions are written out
-// rather than read from the list under test.
-func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_LeaveOutReportDecisions() {
+// Decisions on reports, on reported content and on other people's comments.
+// Every reported entity is public here, so no entity gate withholds a row. The
+// decisions are written out rather than read from the list under test.
+func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_LeaveOutModerationDecisions() {
 	moderator := suite.createTestUser("reportmod")
 	submitter := suite.createTestUser("reportsubmitter")
 	show := suite.createShow(submitter.ID, "Reported Public Show")
@@ -2899,6 +2899,9 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Le
 		{"resolve_entity_report", "artist", 6},
 		{"hide_comment", "comment", 7},
 		{"restore_comment", "comment", 7},
+		{"approve_comment", "comment", 8},
+		{"reject_comment", "comment", 9},
+		{"moderate_comment_removal", "comment", 10},
 		{"moderate_collection_visibility", "collection", collection.ID},
 	}
 	wantLogged := map[string]int{"approve_show": 1}
@@ -2917,6 +2920,25 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Le
 		logged[entry.Action]++
 	}
 	suite.Equal(wantLogged, logged)
+}
+
+// An author's own removal is not a decision on somebody else's comment.
+func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_ListAnAuthorsOwnCommentRemoval() {
+	author := suite.createTestUser("commentremover")
+	suite.auditLog.LogAction(author.ID, "delete_comment", "comment", 7, nil)
+
+	for name, viewer := range profileViewersOf(author.ID) {
+		entries, total, err := suite.profileService.GetContributionHistory(author.ID, 50, 0, "", viewer)
+		suite.Require().NoError(err)
+		suite.Equal(int64(1), total, name)
+		suite.Require().Len(entries, 1, name)
+		suite.Equal("delete_comment", entries[0].Action, name)
+
+		heatmap, err := suite.profileService.GetActivityHeatmap(author.ID, viewer)
+		suite.Require().NoError(err)
+		suite.Require().Len(heatmap.Days, 1, name)
+		suite.Equal(1, heatmap.Days[0].Count, name)
+	}
 }
 
 // assertProfileShowsOnlyTheApproval checks that one approve_show row is all that

@@ -349,6 +349,24 @@ func (suite *AdminStatsServiceIntegrationTestSuite) TestGetRecentActivity_Report
 	suite.Equal("Comment #1 was hidden", feed.Events[2].Description)
 }
 
+func (suite *AdminStatsServiceIntegrationTestSuite) TestGetRecentActivity_CommentDecisions() {
+	user := suite.createUser("commentmod@test.com")
+	suite.createAuditLogWithTime(user.ID, "approve_comment", "comment", 1, time.Now().Add(-3*time.Hour))
+	suite.createAuditLogWithTime(user.ID, "reject_comment", "comment", 2, time.Now().Add(-2*time.Hour))
+	suite.createAuditLogWithTime(user.ID, "moderate_comment_removal", "comment", 3, time.Now().Add(-1*time.Hour))
+
+	feed, err := suite.service.GetRecentActivity()
+	suite.Require().NoError(err)
+	suite.Require().Len(feed.Events, 3)
+
+	suite.Equal("comment_removed", feed.Events[0].EventType)
+	suite.Equal("Comment #3 was removed", feed.Events[0].Description)
+	suite.Equal("comment_rejected", feed.Events[1].EventType)
+	suite.Equal("Comment #2 was rejected", feed.Events[1].Description)
+	suite.Equal("comment_approved", feed.Events[2].EventType)
+	suite.Equal("Comment #1 was approved", feed.Events[2].Description)
+}
+
 func (suite *AdminStatsServiceIntegrationTestSuite) TestGetRecentActivity_WithSlugResolution() {
 	// PSY-618: edit events live in entity_edit_audit_logs now. The merged
 	// recent-activity feed surfaces them with the same "artist_edited"
